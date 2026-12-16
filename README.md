@@ -11,12 +11,12 @@ downloadable with a matching SHA-256 file.
 | Tool | Version | Included programs |
 | --- | --- | --- |
 | Nmap | 7.993 | `nmap`, `ncat`, `nping`, and Nmap data files |
-| tcpdump | 4.99.7 | `tcpdump` with libpcap 1.11.0 |
+| tcpdump | 4.99.7 | `tcpdump` with libpcap 1.11.1 |
 | OpenSSH | 10.6p2 | Client, server, required helpers, key, agent, SCP, and SFTP programs |
 | socat | 1.8.1.3 | `socat` with OpenSSL support |
 | GDB | 18.1 | `gdb` and `gdbserver` |
 | strace | 7.3 | `strace` |
-| tcpreplay | 4.6.2 | Replay, rewrite, preparation, bridge, and inspection programs |
+| tcpreplay | 4.6.4 | Replay, rewrite, preparation, bridge, and inspection programs |
 
 Linux releases are built for `x86`, `x86_64`, `armhf`, and `aarch64`. Each release
 contains one tar archive and checksum per architecture. Download release artifacts

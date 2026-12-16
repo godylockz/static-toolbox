@@ -71,16 +71,33 @@ download_file() {
     local expected_sha256=$2
     local destination=$3
     local temporary_file="${destination}.partial.$$"
+    local attempt
 
     mkdir -p "$(dirname -- "$destination")"
-    if [[ ! -f "$destination" ]]; then
-        curl --proto '=https' --tlsv1.2 --fail --location --show-error --silent \
-            --retry 3 --output "$temporary_file" "$url"
-        mv "$temporary_file" "$destination"
+    if [[ -f "$destination" ]]; then
+        if printf '%s  %s\n' "$expected_sha256" "$destination" | sha256sum --check --status; then
+            return
+        fi
+        rm -f -- "$destination"
     fi
 
-    printf '%s  %s\n' "$expected_sha256" "$destination" | sha256sum --check --status || \
-        die "checksum verification failed for ${destination}"
+    for attempt in 1 2 3; do
+        if ! curl --proto '=https' --tlsv1.2 --fail --location --show-error --silent \
+            --retry 3 --output "$temporary_file" "$url"; then
+            rm -f -- "$temporary_file"
+            die "download failed for ${url}"
+        fi
+        if printf '%s  %s\n' "$expected_sha256" "$temporary_file" | sha256sum --check --status; then
+            mv -- "$temporary_file" "$destination"
+            return
+        fi
+        rm -f -- "$temporary_file"
+        if (( attempt < 3 )); then
+            printf 'checksum mismatch for %s; retrying (%s/3)\n' "$url" "$attempt" >&2
+            sleep "$attempt"
+        fi
+    done
+    die "checksum verification failed for ${destination}"
 }
 
 prepare_archive() {
