@@ -109,6 +109,7 @@ foreach ($dll in Get-ChildItem -LiteralPath "$aux/OpenSSL/bin" -Filter '*.dll') 
 }
 Copy-Item -LiteralPath "$nmap/libssh2/win32/Release_dll/libssh2.dll" -Destination $stage
 Copy-Item -LiteralPath "$nmap/libz/contrib/vstudio/vc16/x86/ZlibDllReleaseWithoutAsm/zlibwapi.dll" -Destination $stage
+Copy-Item -LiteralPath "$nmap/ncat/Release/ca-bundle.crt" -Destination $stage
 foreach ($data in 'nmap-mac-prefixes', 'nmap-os-db', 'nmap-protocols', 'nmap-rpc',
     'nmap-service-probes', 'nmap-services', 'nse_main.lua', 'scripts', 'nselib') {
     Copy-Item -LiteralPath "$nmap/$data" -Destination $stage -Recurse
@@ -152,6 +153,12 @@ The Npcap driver and installer are not bundled.
 
 function Test-NmapPackage {
     param([string]$Directory)
+    $certificateBundle = Join-Path $Directory 'ca-bundle.crt'
+    if (-not (Test-Path -LiteralPath $certificateBundle -PathType Leaf) -or
+        (Get-Item -LiteralPath $certificateBundle).Length -eq 0 -or
+        -not (Select-String -LiteralPath $certificateBundle -SimpleMatch '-----BEGIN CERTIFICATE-----' -Quiet)) {
+        throw 'The default Ncat certificate bundle is missing or empty.'
+    }
     $expectedPrograms = 'ncat.exe', 'nmap.exe', 'nping.exe'
     $programs = @(Get-ChildItem -LiteralPath $Directory -Filter '*.exe' -Recurse | ForEach-Object Name | Sort-Object)
     if (Compare-Object $expectedPrograms $programs) { throw 'Unexpected executables in the Windows package.' }
