@@ -31,7 +31,8 @@ jobs:
 
       - name: Check shell scripts
         run: |
-          shellcheck -x build/check_versions.sh build/lib.sh build/validate.sh tests/test_*.sh
+          shellcheck -x build/check_versions.sh build/configure_toolchain.sh \
+            build/lib.sh build/validate.sh tests/test_*.sh
 
       - name: Run regression tests
         run: |
