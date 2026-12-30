@@ -53,14 +53,19 @@ try {
 $nmapArchive = Join-Path $WorkDirectory 'nmap.tar.bz2'
 $opensslArchive = Join-Path $WorkDirectory 'openssl.tar.gz'
 $npcapArchive = Join-Path $WorkDirectory 'npcap-sdk.zip'
+$curl = Join-Path $env:SystemRoot 'System32/curl.exe'
+$tar = Join-Path $env:SystemRoot 'System32/tar.exe'
+Write-Output "Default curl in the developer PATH: $((Get-Command curl.exe -CommandType Application).Source)"
+Write-Output "Default tar in the developer PATH: $((Get-Command tar.exe -CommandType Application).Source)"
+Write-Output "Using Windows system tools: $curl and $tar"
 Write-Output 'Downloading and verifying the pinned source archives.'
-Get-VerifiedArchive -Uri $pins.NMAP_SOURCE_URL -Sha256 $pins.NMAP_SOURCE_SHA256 -Destination $nmapArchive
-Get-VerifiedArchive -Uri $pins.OPENSSL_SOURCE_URL -Sha256 $pins.OPENSSL_SOURCE_SHA256 -Destination $opensslArchive
-Get-VerifiedArchive -Uri $pins.NPCAP_SDK_SOURCE_URL -Sha256 $pins.NPCAP_SDK_SOURCE_SHA256 -Destination $npcapArchive
+Get-VerifiedArchive -Uri $pins.NMAP_SOURCE_URL -Sha256 $pins.NMAP_SOURCE_SHA256 -Destination $nmapArchive -CurlCommand $curl
+Get-VerifiedArchive -Uri $pins.OPENSSL_SOURCE_URL -Sha256 $pins.OPENSSL_SOURCE_SHA256 -Destination $opensslArchive -CurlCommand $curl
+Get-VerifiedArchive -Uri $pins.NPCAP_SDK_SOURCE_URL -Sha256 $pins.NPCAP_SDK_SOURCE_SHA256 -Destination $npcapArchive -CurlCommand $curl
 Write-Output 'Extracting the pinned Nmap archive.'
-Invoke-CheckedNative tar.exe @('-xjf', $nmapArchive, '-C', $WorkDirectory)
+Invoke-CheckedNative $tar @('-xjf', $nmapArchive, '-C', $WorkDirectory)
 Write-Output 'Extracting the pinned OpenSSL archive.'
-Invoke-CheckedNative tar.exe @('-xzf', $opensslArchive, '-C', $WorkDirectory)
+Invoke-CheckedNative $tar @('-xzf', $opensslArchive, '-C', $WorkDirectory)
 $nmap = Join-Path $WorkDirectory 'nmap'
 Rename-Item -LiteralPath "$WorkDirectory/nmap-$($pins.NMAP_VERSION)" -NewName 'nmap'
 $aux = Join-Path $WorkDirectory 'nmap-mswin32-aux'

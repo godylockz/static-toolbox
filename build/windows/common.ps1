@@ -32,7 +32,8 @@ function Get-VerifiedArchive {
     param(
         [Parameter(Mandatory)][uri]$Uri,
         [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{64}$')][string]$Sha256,
-        [Parameter(Mandatory)][string]$Destination
+        [Parameter(Mandatory)][string]$Destination,
+        [string]$CurlCommand = 'curl.exe'
     )
 
     if ($Uri.Scheme -ne 'https') { throw "Source URL must use HTTPS: $Uri" }
@@ -45,7 +46,7 @@ function Get-VerifiedArchive {
     $partial = "${Destination}.${PID}.partial"
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         try {
-            & curl.exe --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location `
+            & $CurlCommand --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location `
                 --silent --show-error --connect-timeout 15 --max-time 300 `
                 --output $partial $Uri.AbsoluteUri
             if ($LASTEXITCODE -eq 0 -and
