@@ -53,9 +53,24 @@ RUN set -eux; \
     esac; \
     printf '%s\n' "$TOOLCHAIN_SHA256" | grep -Eq '^[0-9a-f]{64}$'; \
     archive=/tmp/toolchain.tar.xz; \
-    curl --proto '=https' --tlsv1.2 --fail --location --show-error --silent \
-        --retry 3 --output "$archive" \
-        "https://github.com/cross-tools/musl-cross/releases/download/${TOOLCHAIN_RELEASE}/${TOOLCHAIN_TRIPLE}.tar.xz"; \
+    source_url="https://github.com/cross-tools/musl-cross/releases/download/${TOOLCHAIN_RELEASE}/${TOOLCHAIN_TRIPLE}.tar.xz"; \
+    download_verified=false; \
+    for attempt in 1 2 3; do \
+        if curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --fail --location --show-error --silent --connect-timeout 15 --max-time 600 \
+            --output "$archive" "$source_url"; then \
+            if printf '%s  %s\n' "$TOOLCHAIN_SHA256" "$archive" | sha256sum --check --status; then \
+                download_verified=true; \
+                break; \
+            fi; \
+        fi; \
+        rm -f "$archive"; \
+        if [ "$attempt" -lt 3 ]; then sleep "$attempt"; fi; \
+    done; \
+    if [ "$download_verified" != true ]; then \
+        printf 'Verified toolchain download failed: %s\n' "$source_url" >&2; \
+        exit 1; \
+    fi; \
     printf '%s  %s\n' "$TOOLCHAIN_SHA256" "$archive" | sha256sum --check; \
     mkdir -p /opt/x-tools; \
     tar --extract --xz --file "$archive" --directory /opt/x-tools; \
