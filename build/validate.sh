@@ -36,7 +36,26 @@ case "$architecture" in
 esac
 
 run_target() {
-    "${runner[@]}" "$@"
+    timeout --kill-after=2s 30s "${runner[@]}" "$@"
+}
+
+fixture_directory=$(mktemp -d)
+capture_fixture="${fixture_directory}/input.pcap"
+listener_pid=
+cleanup() {
+    if [[ -n $listener_pid ]]; then
+        kill "$listener_pid" 2>/dev/null || true
+        wait "$listener_pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$fixture_directory"
+}
+trap cleanup EXIT
+# Keep host OpenSSL provider configuration out of the smoke environment.
+export OPENSSL_CONF=/dev/null LC_ALL=C
+
+write_capture_fixture() {
+    # One Ethernet/IPv4 ICMP echo packet with payload for both offline parsers.
+    printf '\xd4\xc3\xb2\xa1\x02\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x42\x00\x00\x00\x42\x00\x00\x00\xff\xff\xff\xff\xff\xff\x00\x11\x22\x33\x44\x55\x08\x00\x45\x00\x00\x34\x00\x01\x00\x00\x40\x01\x7c\xc6\x7f\x00\x00\x01\x7f\x00\x00\x01\x08\x00\xf7\xfd\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' >"$1"
 }
 
 for binary in "${binaries[@]}"; do
@@ -55,12 +74,18 @@ for binary in "${binaries[@]}"; do
         printf 'Binary is not static: %s: %s\n' "$binary" "$file_output" >&2
         exit 1
     fi
-    program_headers=$(readelf --program-headers "$binary_path")
+    if ! program_headers=$(readelf --program-headers "$binary_path"); then
+        printf 'Cannot inspect program headers: %s\n' "$binary" >&2
+        exit 1
+    fi
     if grep -q 'INTERP' <<<"$program_headers"; then
         printf 'Binary has a dynamic interpreter: %s\n' "$binary" >&2
         exit 1
     fi
-    dynamic_section=$(readelf --dynamic "$binary_path" 2>/dev/null || true)
+    if ! dynamic_section=$(readelf --dynamic "$binary_path" 2>/dev/null); then
+        printf 'Cannot inspect dynamic section: %s\n' "$binary" >&2
+        exit 1
+    fi
     if grep -q 'NEEDED' <<<"$dynamic_section"; then
         printf 'Binary has a dynamic dependency: %s\n' "$binary" >&2
         exit 1
@@ -70,26 +95,51 @@ done
 case "$tool" in
     nmap)
         export NMAPDIR="${stage_directory}/share/nmap"
+        [[ -s "$NMAPDIR/nmap-services" && -s "$NMAPDIR/nmap-service-probes" ]]
         version_output=$(run_target "${stage_directory}/bin/nmap" --version)
         grep -Fq "Nmap version ${version}" <<<"$version_output"
-        if [[ ${#runner[@]} -eq 0 ]]; then
-            run_target "${stage_directory}/bin/nmap" -n -sn 127.0.0.1 >/dev/null
-        fi
         run_target "${stage_directory}/bin/ncat" --version >/dev/null 2>&1
         run_target "${stage_directory}/bin/nping" --version >/dev/null
+        if [[ ${#runner[@]} -eq 0 ]]; then
+            timeout --kill-after=2s 30s "${stage_directory}/bin/ncat" \
+                --listen --keep-open --verbose --exec /bin/cat 127.0.0.1 0 \
+                >"${fixture_directory}/listener-output" 2>"${fixture_directory}/listener-log" &
+            listener_pid=$!
+            port=
+            for (( attempt=0; attempt<50; attempt++ )); do
+                port=$(sed -nE 's/^Ncat: Listening on 127[.]0[.]0[.]1:([0-9]+)[.]?$/\1/p' \
+                    "${fixture_directory}/listener-log")
+                if [[ -n $port ]]; then break; fi
+                if ! kill -0 "$listener_pid" 2>/dev/null; then
+                    cat "${fixture_directory}/listener-log" >&2
+                    exit 1
+                fi
+                sleep 0.1
+            done
+            if [[ ! $port =~ ^[0-9]+$ ]]; then
+                cat "${fixture_directory}/listener-log" >&2
+                printf 'Ncat listener did not report a bound port.\n' >&2
+                exit 1
+            fi
+            scan_output=$(run_target "${stage_directory}/bin/nmap" \
+                --unprivileged -n -Pn -sT -p "$port" 127.0.0.1 -oG -)
+            grep -Fq "${port}/open/tcp/" <<<"$scan_output"
+            printf 'Ncat smoke\n' >"${fixture_directory}/ncat-input"
+            run_target "${stage_directory}/bin/ncat" --wait 5 --idle-timeout 5 127.0.0.1 "$port" \
+                <"${fixture_directory}/ncat-input" >"${fixture_directory}/ncat-output"
+            cmp "${fixture_directory}/ncat-input" "${fixture_directory}/ncat-output"
+        fi
         ;;
     tcpdump)
         version_output=$(run_target "${stage_directory}/bin/tcpdump" --version 2>&1)
         grep -Fq "tcpdump version ${version}" <<<"$version_output"
-        fixture=$(mktemp)
-        printf '\xd4\xc3\xb2\xa1\x02\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x3c\x00\x00\x00\x3c\x00\x00\x00\xff\xff\xff\xff\xff\xff\x00\x11\x22\x33\x44\x55\x08\x00\x45\x00\x00\x1c\x00\x01\x00\x00\x40\x01\x7c\xde\x7f\x00\x00\x01\x7f\x00\x00\x01\x08\x00\xf7\xff\x00\x01\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' >"$fixture"
-        run_target "${stage_directory}/bin/tcpdump" -n -r "$fixture" >/dev/null
+        write_capture_fixture "$capture_fixture"
+        packet_output=$(run_target "${stage_directory}/bin/tcpdump" -n -r "$capture_fixture")
+        grep -Fq 'ICMP echo request' <<<"$packet_output"
         ;;
     openssh)
         version_output=$(run_target "${stage_directory}/bin/ssh" -V 2>&1)
         grep -Fq "OpenSSH_${version}" <<<"$version_output"
-        fixture_directory=$(mktemp -d)
-        trap 'rm -rf "$fixture_directory"' EXIT
         run_target "${stage_directory}/bin/ssh-keygen" -q -t ed25519 -N '' \
             -f "${fixture_directory}/host_key"
         mkdir -p /var/empty
@@ -104,15 +154,33 @@ case "$tool" in
         version_output=$(run_target "${stage_directory}/bin/socat" -V 2>&1)
         grep -Fq "socat version ${version}" <<<"$version_output"
         grep -Fq '#define WITH_OPENSSL 1' <<<"$version_output"
+        printf 'socat smoke\n' >"${fixture_directory}/socat-input"
+        run_target "${stage_directory}/bin/socat" -u STDIN STDOUT \
+            <"${fixture_directory}/socat-input" >"${fixture_directory}/socat-output"
+        cmp "${fixture_directory}/socat-input" "${fixture_directory}/socat-output"
         ;;
     gdb)
         version_output=$(run_target "${stage_directory}/bin/gdb" --version)
         grep -Fq "GNU gdb (GDB) ${version}" <<<"$version_output"
         run_target "${stage_directory}/bin/gdbserver" --version >/dev/null
+        expression_output=$(run_target "${stage_directory}/bin/gdb" -nx -nh -batch \
+            -ex 'printf "%d\n", 6 * 7')
+        [[ $expression_output == 42 ]]
         ;;
     strace)
         version_output=$(run_target "${stage_directory}/bin/strace" -V)
         grep -Fq "strace -- version ${version}" <<<"$version_output"
+        if [[ ${#runner[@]} -eq 0 ]]; then
+            compiler_flags=()
+            if [[ $architecture == x86 ]]; then compiler_flags=(-m32); fi
+            printf 'int main(void) { return 0; }\n' | gcc "${compiler_flags[@]}" -static -x c - \
+                -o "${fixture_directory}/trace-fixture"
+            run_target "${stage_directory}/bin/strace" -o "${fixture_directory}/strace-log" \
+                "${fixture_directory}/trace-fixture"
+            grep -Fq 'exit_group(0)' "${fixture_directory}/strace-log"
+        else
+            printf 'Skipping strace ptrace smoke under user-mode QEMU; version check passed.\n'
+        fi
         ;;
     tcpreplay)
         # tcpreplay initializes live-interface state before parsing --version and
@@ -121,6 +189,16 @@ case "$tool" in
         version_output=$(run_target "${stage_directory}/bin/tcprewrite" --version 2>&1)
         grep -Fq "tcprewrite version: ${version}" <<<"$version_output"
         run_target "${stage_directory}/bin/tcpcapinfo" --version >/dev/null 2>&1
+        write_capture_fixture "$capture_fixture"
+        run_target "${stage_directory}/bin/tcprewrite" --infile="$capture_fixture" \
+            --outfile="${fixture_directory}/rewritten.pcap" \
+            --srcipmap=127.0.0.1/32:192.0.2.1/32 --dstipmap=127.0.0.1/32:192.0.2.2/32 --fixcsum
+        # Skip the pcap header, record header, Ethernet header, and IPv4 prefix.
+        rewritten_addresses=$(od -An -tx1 -j66 -N8 "${fixture_directory}/rewritten.pcap" | tr -d ' \n')
+        [[ $rewritten_addresses == c0000201c0000202 ]]
+        run_target "${stage_directory}/bin/tcpcapinfo" "${fixture_directory}/rewritten.pcap" \
+            >"${fixture_directory}/packet-info"
+        grep -Eq '^1[[:space:]].*[[:space:]]OK$' "${fixture_directory}/packet-info"
         ;;
 esac
 
