@@ -55,15 +55,20 @@ function Invoke-CheckedProcess {
         }
         if ($OnStarted) { & $OnStarted }
         $remaining = [Math]::Max(1, $TimeoutSeconds * 1000 - $elapsed.ElapsedMilliseconds)
-        if (-not $process.WaitForExit([int]$remaining)) {
-            throw "$(Split-Path -Leaf $Command) timed out after $TimeoutSeconds seconds."
+        $timedOut = -not $process.WaitForExit([int]$remaining)
+        if ($timedOut) {
+            $process.Kill($true)
+            if (-not $process.WaitForExit(5000)) { throw "$(Split-Path -Leaf $Command) did not exit after termination." }
         }
         $drain = [Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@($stdout, $stderr))
         if (-not $drain.Wait(5000)) { throw "$(Split-Path -Leaf $Command) output did not close after process exit." }
-        if ($process.ExitCode -ne 0) {
+        $output = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+        if ($timedOut -or $process.ExitCode -ne 0) {
+            if ($output) { Write-Host $output }
+            if ($timedOut) { throw "$(Split-Path -Leaf $Command) timed out after $TimeoutSeconds seconds." }
             throw "$(Split-Path -Leaf $Command) failed with exit code $($process.ExitCode)."
         }
-        return $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+        return $output
     } finally {
         if (-not $process.HasExited) { $process.Kill($true) }
         $process.Dispose()
