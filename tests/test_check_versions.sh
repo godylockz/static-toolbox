@@ -30,34 +30,26 @@ cat >"$test_dir/bin/curl" <<'EOF'
 set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_CURL_LOG"
 url=${!#}
-if [[ $url == https://nmap.org/dist/ ]]; then
+if [[ $url == https://raw.githubusercontent.com/nmap/nmap/master/CHANGELOG ]]; then
     case "$MOCK_SCENARIO" in
         http-empty|mixed-error) printf '<html>Maintenance</html>\n'; exit 0 ;;
-        http-failure) printf 'nmap-999.0.tar.bz2\n'; exit 22 ;;
+        http-failure) printf 'Nmap 999.0 [2026-01-02]\n'; exit 22 ;;
         http-retry)
             count=$(grep -Fc "$url" "$MOCK_CURL_LOG")
             if (( count < 3 )); then
-                printf 'nmap-999.0.tar.bz2\n'
+                printf 'Nmap 999.0 [2026-01-02]\n'
                 if (( count == 1 )); then exit 6; else exit 56; fi
             fi ;;
-        stale) printf 'nmap-7.10.tar.bz2\n' ;;
+        stale) printf 'Nmap 7.10 [2026-01-02]\n' ;;
     esac
 fi
 case "$url" in
-    https://nmap.org/dist/)
-        printf 'nmap-7.9.tar.bz2 nmap-7.8.tar.bz2 nmap-999.0-rc1.tar.bz2\n' ;;
-    https://www.tcpdump.org/release/)
-        printf 'tcpdump-4.9.tar.xz libpcap-1.9.tar.xz\n' ;;
-    https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/)
-        if [[ $MOCK_SCENARIO == stale || $MOCK_SCENARIO == mixed-error ]]; then
-            printf 'openssh-9.9p10.tar.gz\n'
-        fi
-        printf 'openssh-9.9p2.tar.gz openssh-9.9p1.tar.gz\n' ;;
-    https://ftp.gnu.org/gnu/gdb/) printf 'gdb-15.9.tar.xz\n' ;;
+    https://raw.githubusercontent.com/nmap/nmap/master/CHANGELOG)
+        printf 'Nmap 999.0SVN [2026-01-03]\nNmap 999.0RC1 [2026-01-03]\n'
+        printf 'Development notes for Nmap 999.0 [2026-01-03]\n'
+        printf 'Nmap 7.9 [2026-01-01]\nNmap 7.8 [2025-12-01]\n' ;;
     https://ftp.gnu.org/gnu/gmp/) printf 'gmp-6.9.tar.xz\n' ;;
     https://www.mpfr.org/mpfr-current/) printf 'mpfr-4.9.tar.xz\n' ;;
-    https://strace.io/files/)
-        printf '<a href="6.9/">6.9</a> <a href="999.0rc1/">preview</a>\n' ;;
     *) printf 'Unexpected URL: %s\n' "$url" >&2; exit 99 ;;
 esac
 EOF
@@ -68,16 +60,52 @@ set -euo pipefail
 [[ $1 == ls-remote && $2 == --tags && $GIT_TERMINAL_PROMPT == 0 ]]
 url=$3
 printf '%s\n' "$url" >>"$MOCK_GIT_LOG"
-if [[ $url == https://github.com/openssl/openssl.git ]]; then
+if [[ $url == https://github.com/openssh/openssh-portable.git ]]; then
     case "$MOCK_SCENARIO" in
         git-empty) exit 0 ;;
-        git-failure) printf 'bad\trefs/tags/openssl-999.0\n'; exit 128 ;;
+        git-failure) printf 'bad\trefs/tags/V_999_0_P1\n'; exit 128 ;;
+        git-dev-only) printf 'abc\trefs/tags/V_999_0_P1_RC1\n'; exit 0 ;;
         git-retry)
             count=$(grep -Fc "$url" "$MOCK_GIT_LOG")
             if (( count < 2 )); then exit 128; fi ;;
     esac
 fi
 case "$url" in
+    https://github.com/the-tcpdump-group/tcpdump.git)
+        if [[ $MOCK_SCENARIO == stale ]]; then
+            printf 'abc\trefs/tags/tcpdump-4.10\n'
+        fi
+        printf 'abc\trefs/tags/tcpdump-4.9\nabc\trefs/tags/tcpdump-4.9^{}\n'
+        printf 'abc\trefs/tags/tcpdump-4.8\nabc\trefs/tags/tcpdump-999.0-rc1\n'
+        printf 'abc\trefs/tags/tcpdump-999.0-PRE-GIT\nabc\trefs/tags/tcpdump-branch-999.0\n' ;;
+    https://github.com/the-tcpdump-group/libpcap.git)
+        if [[ $MOCK_SCENARIO == stale ]]; then
+            printf 'abc\trefs/tags/libpcap-1.10\n'
+        fi
+        printf 'abc\trefs/tags/libpcap-1.9\nabc\trefs/tags/libpcap-1.9^{}\n'
+        printf 'abc\trefs/tags/libpcap-1.8\nabc\trefs/tags/libpcap-999.0-rc1\n'
+        printf 'abc\trefs/tags/libpcap-999.0-PRE-GIT\nabc\trefs/tags/libpcap-branch-999.0\n' ;;
+    https://github.com/openssh/openssh-portable.git)
+        if [[ $MOCK_SCENARIO == stale || $MOCK_SCENARIO == mixed-error ]]; then
+            printf 'abc\trefs/tags/V_9_9_P10\n'
+        fi
+        printf 'abc\trefs/tags/V_9_9_P2\nabc\trefs/tags/V_9_9_P2^{}\n'
+        printf 'abc\trefs/tags/V_9_9_P1\nabc\trefs/tags/V_999_0_P1_RC1\n'
+        printf 'abc\trefs/tags/V_999_0_P1-dev\nabc\trefs/tags/V_999_0\n' ;;
+    https://github.com/gnutools/binutils-gdb.git)
+        if [[ $MOCK_SCENARIO == stale ]]; then
+            printf 'abc\trefs/tags/gdb-15.10-release\n'
+        fi
+        printf 'abc\trefs/tags/gdb-15.9-release\nabc\trefs/tags/gdb-15.9-release^{}\n'
+        printf 'abc\trefs/tags/gdb-15.8-release\nabc\trefs/tags/gdb-999.0-rc1\n'
+        printf 'abc\trefs/tags/gdb-999.0-branchpoint\nabc\trefs/tags/gdb-999.0-release-dev\n' ;;
+    https://github.com/strace/strace.git)
+        if [[ $MOCK_SCENARIO == stale ]]; then
+            printf 'abc\trefs/tags/v6.10\n'
+        fi
+        printf 'abc\trefs/tags/v6.9\nabc\trefs/tags/v6.9^{}\n'
+        printf 'abc\trefs/tags/v6.8\nabc\trefs/tags/v999.0-rc1\n'
+        printf 'abc\trefs/tags/v999.0rc1\nabc\trefs/tags/v999.0-dev\n' ;;
     https://github.com/openssl/openssl.git)
         printf 'abc\trefs/tags/openssl-3.9.0\n'
         printf 'abc\trefs/tags/openssl-3.9.0^{}\n'
@@ -127,31 +155,35 @@ grep -Fq -- '--connect-timeout 10 --max-time 30' "$MOCK_CURL_LOG"
 run_check stale 1
 grep -Fq "current \`7.10\`" "$test_dir/report"
 grep -Fq "current \`9.9p10\`" "$test_dir/report"
+grep -Fq "tcpdump: pinned \`4.9\`, current \`4.10\`" "$test_dir/report"
+grep -Fq "libpcap: pinned \`1.9\`, current \`1.10\`" "$test_dir/report"
+grep -Fq "GDB: pinned \`15.9\`, current \`15.10\`" "$test_dir/report"
+grep -Fq "strace: pinned \`6.9\`, current \`6.10\`" "$test_dir/report"
 [[ ! -s "$test_dir/errors" ]]
 
 for scenario in http-empty http-failure mixed-error; do
     run_check "$scenario" 2
     grep -Fq "Nmap: pinned \`7.9\`, **lookup failed**" "$test_dir/report"
-    grep -Fq 'Unable to resolve the current Nmap version from https://nmap.org/dist/.' "$test_dir/errors"
+    grep -Fq 'Unable to resolve the current Nmap version from https://raw.githubusercontent.com/nmap/nmap/master/CHANGELOG.' "$test_dir/errors"
     if [[ $scenario == http-failure ]]; then
-        [[ $(grep -Fc 'https://nmap.org/dist/' "$MOCK_CURL_LOG") == 3 ]]
+        [[ $(grep -Fc 'https://raw.githubusercontent.com/nmap/nmap/master/CHANGELOG' "$MOCK_CURL_LOG") == 3 ]]
     fi
 done
 grep -Fq "current \`9.9p10\`" "$test_dir/report"
 
-for scenario in git-empty git-failure; do
+for scenario in git-empty git-dev-only git-failure; do
     run_check "$scenario" 2
-    grep -Fq "OpenSSL: pinned \`3.9.0\`, **lookup failed**" "$test_dir/report"
-    grep -Fq 'Unable to resolve the current OpenSSL version' "$test_dir/errors"
+    grep -Fq "OpenSSH: pinned \`9.9p2\`, **lookup failed**" "$test_dir/report"
+    grep -Fq 'Unable to resolve the current OpenSSH version' "$test_dir/errors"
 done
-[[ $(grep -Fc 'https://github.com/openssl/openssl.git' "$MOCK_GIT_LOG") == 3 ]]
+[[ $(grep -Fc 'https://github.com/openssh/openssh-portable.git' "$MOCK_GIT_LOG") == 3 ]]
 
 run_check git-retry 0
-[[ $(grep -Fc 'https://github.com/openssl/openssl.git' "$MOCK_GIT_LOG") == 2 ]]
+[[ $(grep -Fc 'https://github.com/openssh/openssh-portable.git' "$MOCK_GIT_LOG") == 2 ]]
 [[ ! -s "$test_dir/errors" ]]
 
 run_check http-retry 0
-[[ $(grep -Fc 'https://nmap.org/dist/' "$MOCK_CURL_LOG") == 3 ]]
+[[ $(grep -Fc 'https://raw.githubusercontent.com/nmap/nmap/master/CHANGELOG' "$MOCK_CURL_LOG") == 3 ]]
 [[ ! -s "$test_dir/errors" ]]
 
 printf 'check_versions tests passed\n'
