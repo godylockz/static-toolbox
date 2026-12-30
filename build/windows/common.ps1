@@ -28,6 +28,48 @@ function Invoke-CheckedNative {
     if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE." }
 }
 
+function Invoke-CheckedProcess {
+    param(
+        [Parameter(Mandatory)][string]$Command,
+        [string[]]$Arguments = @(),
+        [ValidateRange(1, 300)][int]$TimeoutSeconds = 30,
+        [string]$InputText,
+        [scriptblock]$OnStarted
+    )
+
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $Command
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.RedirectStandardInput = $PSBoundParameters.ContainsKey('InputText')
+    $process = [Diagnostics.Process]::Start($start)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        if ($start.RedirectStandardInput) {
+            $process.StandardInput.Write($InputText)
+            $process.StandardInput.Close()
+        }
+        if ($OnStarted) { & $OnStarted }
+        $remaining = [Math]::Max(1, $TimeoutSeconds * 1000 - $elapsed.ElapsedMilliseconds)
+        if (-not $process.WaitForExit([int]$remaining)) {
+            throw "$(Split-Path -Leaf $Command) timed out after $TimeoutSeconds seconds."
+        }
+        $drain = [Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@($stdout, $stderr))
+        if (-not $drain.Wait(5000)) { throw "$(Split-Path -Leaf $Command) output did not close after process exit." }
+        if ($process.ExitCode -ne 0) {
+            throw "$(Split-Path -Leaf $Command) failed with exit code $($process.ExitCode)."
+        }
+        return $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+    } finally {
+        if (-not $process.HasExited) { $process.Kill($true) }
+        $process.Dispose()
+    }
+}
+
 function Get-VerifiedArchive {
     param(
         [Parameter(Mandatory)][uri]$Uri,

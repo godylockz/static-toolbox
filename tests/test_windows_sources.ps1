@@ -63,6 +63,33 @@ try {
     $rejected = $false
     try { Invoke-CheckedNative failing-native } catch { $rejected = $true }
     if (-not $rejected) { throw 'Native command failure was ignored.' }
+
+    $fixture = Join-Path $testDirectory 'process.ps1'
+    @'
+param([string]$Text, [int]$ExitCode = 0, [switch]$Wait, [switch]$ReadInput)
+if ($Wait) { Start-Sleep -Seconds 30 }
+if ($ReadInput) { $Text = [Console]::In.ReadToEnd() }
+[Console]::Out.Write($Text)
+[Console]::Error.Write('stderr')
+exit $ExitCode
+'@ | Set-Content -LiteralPath $fixture
+    $pwsh = (Get-Process -Id $PID).Path
+    $argument = 'spaces "quotes" & dollar$ ; literal'
+    $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-Text', $argument)
+    if ($output -ne "${argument}stderr") { throw 'Process output or argument preservation failed.' }
+    $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ReadInput') -InputText $argument
+    if ($output -ne "${argument}stderr") { throw 'Process input forwarding failed.' }
+    $rejected = $false
+    try {
+        Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ExitCode', '7') | Out-Null
+    } catch { $rejected = $_.Exception.Message -match 'exit code 7' }
+    if (-not $rejected) { throw 'Process exit failure was ignored.' }
+    $rejected = $false
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-Wait') -TimeoutSeconds 1 | Out-Null
+    } catch { $rejected = $_.Exception.Message -match 'timed out after 1 seconds' }
+    if (-not $rejected -or $elapsed.Elapsed.TotalSeconds -gt 10) { throw 'Process timeout was not enforced.' }
     $global:LASTEXITCODE = 0
     Write-Output 'Windows source validation tests passed'
 } finally {

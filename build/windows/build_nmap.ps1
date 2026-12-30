@@ -179,12 +179,12 @@ function Test-NmapPackage {
     $previousPath = $env:PATH
     try {
         $env:PATH = "$Directory;$previousPath"
-        Invoke-CheckedNative $providerProgram
+        Invoke-CheckedProcess $providerProgram | Write-Output
     } finally { $env:PATH = $previousPath }
     foreach ($program in 'nmap', 'ncat', 'nping') {
-        Invoke-CheckedNative dumpbin.exe @('/nologo', '/dependents', "$Directory/$program.exe")
-        $output = & "$Directory/$program.exe" --version 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch [regex]::Escape($pins.NMAP_VERSION)) {
+        Invoke-CheckedProcess dumpbin.exe @('/nologo', '/dependents', "$Directory/$program.exe") | Write-Output
+        $output = Invoke-CheckedProcess "$Directory/$program.exe" @('--version')
+        if ($output -notmatch [regex]::Escape($pins.NMAP_VERSION)) {
             throw "Version smoke test failed for $program."
         }
         Write-Output $output
@@ -193,13 +193,48 @@ function Test-NmapPackage {
     $listener.Start()
     try {
         $port = $listener.LocalEndpoint.Port
-        $scan = & "$Directory/nmap.exe" --datadir $Directory --unprivileged -sT -Pn -n -p $port --open 127.0.0.1 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($scan -join "`n") -notmatch "$port/tcp\s+open") {
+        $scan = Invoke-CheckedProcess "$Directory/nmap.exe" @('--datadir', $Directory, '--unprivileged',
+            '-sT', '-Pn', '-n', '-p', "$port", '--open', '127.0.0.1')
+        if ($scan -notmatch "$port/tcp\s+open") {
             throw 'Localhost TCP scan smoke test failed.'
         }
         Write-Output $scan
+        $probe = Invoke-CheckedProcess "$Directory/nping.exe" @('--unprivileged', '--tcp-connect',
+            '--count', '1', '-p', "$port", '127.0.0.1')
+        if ($probe -notmatch 'Successful connections:\s+1\b') { throw 'Nping TCP-connect smoke test failed.' }
+        Write-Output $probe
     } finally { $listener.Stop() }
-    Invoke-CheckedNative "$Directory/nmap.exe" @('--datadir', $Directory, '--script-help', 'http-title')
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    try {
+        $port = $listener.LocalEndpoint.Port
+        $accept = $listener.AcceptTcpClientAsync()
+        $message = "ncat-loopback-echo`n"
+        $echo = Invoke-CheckedProcess "$Directory/ncat.exe" @('--wait', '5s', '--idle-timeout', '5s',
+            '127.0.0.1', "$port") -InputText $message -OnStarted {
+            if (-not $accept.Wait(5000)) { throw 'Ncat did not connect to the echo server.' }
+            $client = $accept.GetAwaiter().GetResult()
+            try {
+                $stream = $client.GetStream()
+                $buffer = [byte[]]::new([Text.Encoding]::UTF8.GetByteCount($message))
+                $received = 0
+                $deadline = [Diagnostics.Stopwatch]::StartNew()
+                while ($received -lt $buffer.Length) {
+                    $read = $stream.ReadAsync($buffer, $received, $buffer.Length - $received)
+                    $remaining = [Math]::Max(1, 5000 - $deadline.ElapsedMilliseconds)
+                    if (-not $read.Wait([int]$remaining)) { throw 'Ncat echo input timed out.' }
+                    $count = $read.GetAwaiter().GetResult()
+                    if ($count -eq 0) { throw 'Ncat closed before sending the echo input.' }
+                    $received += $count
+                }
+                if ([Text.Encoding]::UTF8.GetString($buffer) -ne $message) { throw 'Ncat sent unexpected echo input.' }
+                $stream.Write($buffer, 0, $buffer.Length)
+            } finally { $client.Dispose() }
+        }
+        if ($echo -ne $message) { throw 'Ncat localhost echo smoke test failed.' }
+        Write-Output 'Ncat localhost echo smoke test passed.'
+    } finally { $listener.Stop() }
+    Invoke-CheckedProcess "$Directory/nmap.exe" @('--datadir', $Directory, '--script-help', 'http-title') | Write-Output
 }
 Test-NmapPackage $stage
 Write-Output 'Packaging the validated Windows programs.'
