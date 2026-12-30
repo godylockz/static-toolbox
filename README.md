@@ -79,6 +79,7 @@ The remaining upstream access is intentional:
 | Nmap, OpenSSH, GDB | Release archives | GitHub has no uploaded distribution archives matching the pinned sources. |
 | GMP, MPFR | Version checks and release archives | Available GitHub mirrors lack current, authoritative release tags and archives. |
 | socat | Version tags and pinned Git checkout | Upstream identifies repo.or.cz as its repository; no endorsed GitHub mirror is available. |
+| Npcap SDK | Windows SDK archive | Windows builds require the official SDK's packaged headers and import libraries. |
 
 GitHub-generated source snapshots are not substituted for distribution archives:
 they differ in content or archive bytes and can omit generated build files.
