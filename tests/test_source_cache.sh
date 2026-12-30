@@ -41,6 +41,7 @@ if [[ -e "$(dirname -- "$0")/legacy.o" || -e legacy.o ]]; then
     exit 1
 fi
 printf '%s\n' "$PWD" >>"$MOCK_CONFIG_LOG"
+printf '%s\n' "$*" >>"$MOCK_CONFIG_ARGUMENT_LOG"
 for argument in "$@"; do
     case "$argument" in
         --prefix=*) printf '%s\n' "${argument#--prefix=}" >.test-build-prefix ;;
@@ -78,6 +79,7 @@ export PATH="$test_dir/bin:$PATH"
 export MOCK_SOURCE_ARCHIVE="$test_dir/old.tar.gz"
 export MOCK_BUILD_LOG="$test_dir/build.log"
 export MOCK_CONFIG_LOG="$test_dir/configure.log"
+export MOCK_CONFIG_ARGUMENT_LOG="$test_dir/configure-arguments.log"
 export MOCK_GCC_ID=fixture-gcc-1 MOCK_GXX_ID=fixture-gxx-1 MOCK_INSTALL_FAIL=0 MOCK_COMPILER_FAIL=0
 export TOOLCHAIN_IMAGE=fixture-image-1 TOOLCHAIN_TRIPLE=x86_64-unknown-linux-musl
 export TOOLCHAIN_ROOT="$test_dir/toolchain" GCC_OPTS='-O2 -static' GXX_OPTS='-O2 -static'
@@ -185,6 +187,9 @@ for library in openssl zlib libpcap gmp mpfr; do
     before=$(wc -l <"$MOCK_BUILD_LOG")
     "lib_build_${library}"
     first_prefix=${!prefix_variable}
+    if [[ $library == openssl ]]; then
+        grep -Fq 'no-shared no-module no-tests' "$MOCK_CONFIG_ARGUMENT_LOG"
+    fi
     [[ $(cat "$first_prefix/lib/$MOCK_LIBRARY_ARCHIVE") == 'old source' ]]
     [[ -e "$SOURCE_DIRECTORY/${library}-1.0/legacy.o" ]]
     [[ $DEPENDENCY_SOURCE_DIRECTORY != "$SOURCE_DIRECTORY/${library}-1.0" ]]

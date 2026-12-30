@@ -278,7 +278,7 @@ lib_build_openssl() {
     esac
 
     pushd "$source_dir" >/dev/null || return
-    CC=gcc CFLAGS="$GCC_OPTS" ./Configure "$openssl_target" no-shared no-tests \
+    CC=gcc CFLAGS="$GCC_OPTS" ./Configure "$openssl_target" no-shared no-module no-tests \
         --prefix="$OPENSSL_PREFIX" --openssldir=/etc/ssl --libdir=lib || die 'OpenSSL configure failed'
     make -j"$JOBS" build_libs || die 'OpenSSL build failed'
     make install_dev || die 'OpenSSL installation failed'
