@@ -66,10 +66,12 @@ try {
 
     $fixture = Join-Path $testDirectory 'process.ps1'
     @'
-param([string]$Text, [int]$ExitCode = 0, [switch]$Wait, [switch]$ReadInput, [switch]$ReadEnvironment)
+param([string]$Text, [int]$ExitCode = 0, [switch]$Wait, [switch]$ReadInput, [switch]$ReadEnvironment,
+    [switch]$ReadWorkingDirectory)
 if ($Wait) { [Console]::Out.Write('started'); Start-Sleep -Seconds 30 }
 if ($ReadInput) { $Text = [Console]::In.ReadToEnd() }
 if ($ReadEnvironment) { $Text = "$env:OPENSSL_CONF|$env:OPENSSL_MODULES" }
+if ($ReadWorkingDirectory) { $Text = [Environment]::CurrentDirectory }
 [Console]::Out.Write($Text)
 [Console]::Error.Write('stderr')
 exit $ExitCode
@@ -84,6 +86,13 @@ exit $ExitCode
     if ($output -ne "${argument}stderr") { throw 'Process output or argument preservation failed.' }
     $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ReadInput') -InputText $argument
     if ($output -ne "${argument}stderr") { throw 'Process input forwarding failed.' }
+    $workingDirectory = Join-Path $testDirectory 'working directory with spaces'
+    New-Item -ItemType Directory -Path $workingDirectory | Out-Null
+    Push-Location $workingDirectory
+    try {
+        $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ReadWorkingDirectory')
+        if ($output -ne "${workingDirectory}stderr") { throw 'Process working directory was not preserved.' }
+    } finally { Pop-Location }
     $previousConfig = $env:OPENSSL_CONF
     $previousModules = $env:OPENSSL_MODULES
     try {

@@ -39,6 +39,7 @@ function Invoke-CheckedProcess {
 
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $Command
+    $start.WorkingDirectory = (Get-Location).ProviderPath
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
