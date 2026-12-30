@@ -69,4 +69,32 @@ for mode in failed corrupt; do
     grep -Fq 'Verified toolchain download failed' "$test_dir/log"
 done
 
+python3 - "$root/toolchain/Dockerfile" "$test_dir/check-static.sh" <<'PY'
+from pathlib import Path
+import sys
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+start = next(i for i, line in enumerate(lines) if line.strip().startswith('program_headers='))
+end = next(i for i in range(start, len(lines)) if lines[i].strip().startswith('rm /tmp/toolchain-smoke'))
+Path(sys.argv[2]).write_text(' '.join(line.removesuffix(' \\').strip() for line in lines[start:end]) + '\n')
+PY
+cat >"$test_dir/bin/readelf" <<'EOF'
+#!/usr/bin/env bash
+case "$MOCK_READELF_MODE" in
+    static) printf 'LOAD\n' ;;
+    dynamic) printf 'INTERP\n' ;;
+    failed) exit 7 ;;
+esac
+EOF
+chmod +x "$test_dir/bin/readelf"
+export MOCK_READELF_MODE=static
+bash -e "$test_dir/check-static.sh"
+for mode in dynamic failed; do
+    export MOCK_READELF_MODE=$mode
+    if bash -e "$test_dir/check-static.sh"; then
+        printf 'Invalid toolchain smoke binary unexpectedly passed\n' >&2
+        exit 1
+    fi
+done
+
 printf 'toolchain download tests passed\n'

@@ -79,7 +79,8 @@ RUN set -eux; \
     test -x "$compiler"; \
     test "$("$compiler" -dumpmachine)" = "$TOOLCHAIN_TRIPLE"; \
     printf 'int main(void) { return 0; }\n' | "$compiler" -static -x c - -o /tmp/toolchain-smoke; \
-    ! readelf --program-headers /tmp/toolchain-smoke | grep -q INTERP; \
+    program_headers=$(readelf --program-headers /tmp/toolchain-smoke); \
+    ! printf '%s\n' "$program_headers" | grep -q INTERP; \
     rm /tmp/toolchain-smoke
 
 ENV TOOLCHAIN_TRIPLE=${TOOLCHAIN_TRIPLE}

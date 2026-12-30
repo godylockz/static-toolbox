@@ -33,6 +33,9 @@ case "$MOCK_GIT_MODE" in
     failed) exit 128 ;;
     retry) if (( count < 2 )); then exit 128; fi ;;
     malformed) printf 'not-a-sha\trefs/heads/main\n'; exit 0 ;;
+    wrong-ref) printf '%s\trefs/heads/other\n' "$MOCK_HEAD"; exit 0 ;;
+    multiline) printf '%s\trefs/heads/main\n%s\trefs/heads/other\n' "$MOCK_HEAD" "$MOCK_HEAD"; exit 0 ;;
+    trailing-data) printf '%s\trefs/heads/main\textra\n' "$MOCK_HEAD"; exit 0 ;;
 esac
 printf '%s\trefs/heads/main\n' "$MOCK_HEAD"
 EOF
@@ -101,7 +104,7 @@ run_publish 0
 [[ $(wc -l <"$MOCK_GIT_LOG") == 2 ]]
 grep -Fq "push $IMAGE" "$MOCK_DOCKER_LOG"
 
-for mode in failed malformed; do
+for mode in failed malformed wrong-ref multiline trailing-data; do
     export MOCK_GIT_MODE=$mode
     run_publish 1
     [[ $(wc -l <"$MOCK_GIT_LOG") == 3 ]]
