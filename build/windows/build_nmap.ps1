@@ -63,9 +63,9 @@ Get-VerifiedArchive -Uri $pins.NMAP_SOURCE_URL -Sha256 $pins.NMAP_SOURCE_SHA256 
 Get-VerifiedArchive -Uri $pins.OPENSSL_SOURCE_URL -Sha256 $pins.OPENSSL_SOURCE_SHA256 -Destination $opensslArchive -CurlCommand $curl
 Get-VerifiedArchive -Uri $pins.NPCAP_SDK_SOURCE_URL -Sha256 $pins.NPCAP_SDK_SOURCE_SHA256 -Destination $npcapArchive -CurlCommand $curl
 Write-Output 'Extracting the pinned Nmap archive.'
-Invoke-CheckedNative $tar @('-xjf', $nmapArchive, '-C', $WorkDirectory)
+Invoke-CheckedProcess $tar @('-xjf', $nmapArchive, '-C', $WorkDirectory) -TimeoutSeconds 300 | Write-Output
 Write-Output 'Extracting the pinned OpenSSL archive.'
-Invoke-CheckedNative $tar @('-xzf', $opensslArchive, '-C', $WorkDirectory)
+Invoke-CheckedProcess $tar @('-xzf', $opensslArchive, '-C', $WorkDirectory) -TimeoutSeconds 300 | Write-Output
 $nmap = Join-Path $WorkDirectory 'nmap'
 Rename-Item -LiteralPath "$WorkDirectory/nmap-$($pins.NMAP_VERSION)" -NewName 'nmap'
 $aux = Join-Path $WorkDirectory 'nmap-mswin32-aux'

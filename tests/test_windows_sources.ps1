@@ -67,7 +67,7 @@ try {
     $fixture = Join-Path $testDirectory 'process.ps1'
     @'
 param([string]$Text, [int]$ExitCode = 0, [switch]$Wait, [switch]$ReadInput, [switch]$ReadEnvironment)
-if ($Wait) { Start-Sleep -Seconds 30 }
+if ($Wait) { [Console]::Out.Write('started'); Start-Sleep -Seconds 30 }
 if ($ReadInput) { $Text = [Console]::In.ReadToEnd() }
 if ($ReadEnvironment) { $Text = "$env:OPENSSL_CONF|$env:OPENSSL_MODULES" }
 [Console]::Out.Write($Text)
@@ -76,6 +76,10 @@ exit $ExitCode
 '@ | Set-Content -LiteralPath $fixture
     $pwsh = (Get-Process -Id $PID).Path
     $argument = 'spaces "quotes" & dollar$ ; literal'
+    $nativeOutput = Invoke-CheckedNative $pwsh @('-NonInteractive', '-NoProfile', '-File', $fixture, '-Text', $argument) 2>&1
+    if (($nativeOutput -join "`n").IndexOf($argument, [StringComparison]::Ordinal) -lt 0) {
+        throw 'Native command array arguments were not preserved.'
+    }
     $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-Text', $argument)
     if ($output -ne "${argument}stderr") { throw 'Process output or argument preservation failed.' }
     $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ReadInput') -InputText $argument
@@ -92,16 +96,23 @@ exit $ExitCode
         $env:OPENSSL_MODULES = $previousModules
     }
     $rejected = $false
+    $failureLog = Join-Path $testDirectory 'failure.log'
     try {
-        Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ExitCode', '7') | Out-Null
+        Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-Text', 'controlled failure',
+            '-ExitCode', '7') 6> $failureLog | Out-Null
     } catch { $rejected = $_.Exception.Message -match 'exit code 7' }
-    if (-not $rejected) { throw 'Process exit failure was ignored.' }
+    if (-not $rejected -or [IO.File]::ReadAllText($failureLog) -notmatch 'controlled failurestderr') {
+        throw 'Process exit failure or diagnostic capture failed.'
+    }
     $rejected = $false
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
+    $timeoutLog = Join-Path $testDirectory 'timeout.log'
     try {
-        Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-Wait') -TimeoutSeconds 1 | Out-Null
+        Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-Wait') -TimeoutSeconds 1 6> $timeoutLog | Out-Null
     } catch { $rejected = $_.Exception.Message -match 'timed out after 1 seconds' }
-    if (-not $rejected -or $elapsed.Elapsed.TotalSeconds -gt 10) { throw 'Process timeout was not enforced.' }
+    if (-not $rejected -or $elapsed.Elapsed.TotalSeconds -gt 10 -or [IO.File]::ReadAllText($timeoutLog) -notmatch 'started') {
+        throw 'Process timeout or partial diagnostic capture failed.'
+    }
     foreach ($program in 'nmap', 'ncat', 'nping') {
         $labels = @{ nmap = 'Nmap version'; ncat = 'Ncat: Version'; nping = 'Nping version' }
         Assert-NmapProgramVersion -Program $program -Expected '7.993' -Output "$($labels[$program]) 7.993 ( https://example.test )"
