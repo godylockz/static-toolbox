@@ -97,9 +97,14 @@ case "$tool" in
         export NMAPDIR="${stage_directory}/share/nmap"
         [[ -s "$NMAPDIR/nmap-services" && -s "$NMAPDIR/nmap-service-probes" ]]
         version_output=$(run_target "${stage_directory}/bin/nmap" --version)
-        grep -Fq "Nmap version ${version}" <<<"$version_output"
-        run_target "${stage_directory}/bin/ncat" --version >/dev/null 2>&1
-        run_target "${stage_directory}/bin/nping" --version >/dev/null
+        actual_version=$(sed -n 's/^Nmap version \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
+        version_output=$(run_target "${stage_directory}/bin/ncat" --version 2>&1)
+        actual_version=$(sed -n 's/^Ncat: Version \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
+        version_output=$(run_target "${stage_directory}/bin/nping" --version)
+        actual_version=$(sed -n 's/^Nping version \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
         # Script loading exercises NSE and the static legacy provider without network traffic.
         cat >"${fixture_directory}/provider-smoke.nse" <<'EOF'
 local openssl = require "openssl"
@@ -115,6 +120,7 @@ EOF
             run_target "${stage_directory}/bin/nmap" --script-help "${fixture_directory}/provider-smoke.nse")
         grep -Fq 'Static OpenSSL provider smoke' <<<"$provider_output"
         if [[ ${#runner[@]} -eq 0 ]]; then
+            : >"${fixture_directory}/listener-log"
             timeout --kill-after=2s 30s "${stage_directory}/bin/ncat" \
                 --listen --keep-open --verbose --exec /bin/cat 127.0.0.1 0 \
                 >"${fixture_directory}/listener-output" 2>"${fixture_directory}/listener-log" &
@@ -146,14 +152,16 @@ EOF
         ;;
     tcpdump)
         version_output=$(run_target "${stage_directory}/bin/tcpdump" --version 2>&1)
-        grep -Fq "tcpdump version ${version}" <<<"$version_output"
+        actual_version=$(sed -n 's/^tcpdump version \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
         write_capture_fixture "$capture_fixture"
         packet_output=$(run_target "${stage_directory}/bin/tcpdump" -n -r "$capture_fixture")
         grep -Fq 'ICMP echo request' <<<"$packet_output"
         ;;
     openssh)
         version_output=$(run_target "${stage_directory}/bin/ssh" -V 2>&1)
-        grep -Fq "OpenSSH_${version}" <<<"$version_output"
+        actual_version=$(sed -n 's/^OpenSSH_\([^,[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
         run_target "${stage_directory}/bin/ssh-keygen" -q -t ed25519 -N '' \
             -f "${fixture_directory}/host_key"
         mkdir -p /var/empty
@@ -166,7 +174,8 @@ EOF
         ;;
     socat)
         version_output=$(run_target "${stage_directory}/bin/socat" -V 2>&1)
-        grep -Fq "socat version ${version}" <<<"$version_output"
+        actual_version=$(sed -n 's/^socat version \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
         grep -Fq '#define WITH_OPENSSL 1' <<<"$version_output"
         printf 'socat smoke\n' >"${fixture_directory}/socat-input"
         run_target "${stage_directory}/bin/socat" -u STDIN STDOUT \
@@ -175,15 +184,19 @@ EOF
         ;;
     gdb)
         version_output=$(run_target "${stage_directory}/bin/gdb" --version)
-        grep -Fq "GNU gdb (GDB) ${version}" <<<"$version_output"
-        run_target "${stage_directory}/bin/gdbserver" --version >/dev/null
+        actual_version=$(sed -n 's/^GNU gdb (GDB) \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
+        version_output=$(run_target "${stage_directory}/bin/gdbserver" --version)
+        actual_version=$(sed -n 's/^GNU gdbserver (GDB) \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
         expression_output=$(run_target "${stage_directory}/bin/gdb" -nx -nh -batch \
             -ex 'printf "%d\n", 6 * 7')
         [[ $expression_output == 42 ]]
         ;;
     strace)
         version_output=$(run_target "${stage_directory}/bin/strace" -V)
-        grep -Fq "strace -- version ${version}" <<<"$version_output"
+        actual_version=$(sed -n 's/^strace -- version \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
         if [[ ${#runner[@]} -eq 0 ]]; then
             compiler_flags=()
             if [[ $architecture == x86 ]]; then compiler_flags=(-m32); fi
@@ -201,8 +214,11 @@ EOF
         # exits 255 under user-mode QEMU. tcprewrite uses the same suite version
         # without requiring a live packet interface.
         version_output=$(run_target "${stage_directory}/bin/tcprewrite" --version 2>&1)
-        grep -Fq "tcprewrite version: ${version}" <<<"$version_output"
-        run_target "${stage_directory}/bin/tcpcapinfo" --version >/dev/null 2>&1
+        actual_version=$(sed -n 's/^tcprewrite version: \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
+        version_output=$(run_target "${stage_directory}/bin/tcpcapinfo" --version 2>&1)
+        actual_version=$(sed -n 's/^tcpcapinfo version: \([^[:space:]]*\).*/\1/p' <<<"$version_output")
+        [[ $actual_version == "$version" ]]
         write_capture_fixture "$capture_fixture"
         run_target "${stage_directory}/bin/tcprewrite" --infile="$capture_fixture" \
             --outfile="${fixture_directory}/rewritten.pcap" \

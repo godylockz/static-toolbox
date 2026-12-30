@@ -78,9 +78,26 @@ cat >"$test_dir/target" <<'EOF'
 set -euo pipefail
 program=${0##*/}
 printf '%s %s\n' "$program" "$*" >>"$MOCK_COMMAND_LOG"
+emit_version() {
+    local banner=$1 reported=1.0 selected=0
+    if [[ -z $MOCK_BAD_PROGRAM || $MOCK_BAD_PROGRAM == "$program" ]]; then
+        selected=1
+        case "$MOCK_MODE" in
+            wrong-version|version-decoy|duplicate-version) reported=1.1 ;;
+            prefix-version) reported=1.00 ;;
+            suffix-version) reported=1.0extra ;;
+        esac
+    fi
+    printf '%s\n' "${banner//@VERSION@/$reported}"
+    if (( selected )) && [[ $MOCK_MODE == version-decoy ]]; then
+        printf 'diagnostic: %s\n' "${banner//@VERSION@/1.0}"
+    elif (( selected )) && [[ $MOCK_MODE == duplicate-version ]]; then
+        printf '%s\n' "${banner//@VERSION@/1.0}"
+    fi
+}
 case "$program" in
     nmap)
-        if [[ $1 == --version ]]; then printf 'Nmap version 1.0\n'; exit; fi
+        if [[ $1 == --version ]]; then emit_version 'Nmap version @VERSION@ ( https://nmap.org )'; exit; fi
         if [[ $1 == --script-help ]]; then
             [[ ! -e $OPENSSL_MODULES && -s $2 ]]
             grep -Fq 'openssl.md4("fixture")' "$2"
@@ -92,7 +109,7 @@ case "$program" in
         if [[ $MOCK_MODE == broken-scan ]]; then printf 'Ports: 42000/closed/tcp/\n'; else printf 'Ports: 42000/open/tcp/\n'; fi
         ;;
     ncat)
-        if [[ $1 == --version ]]; then exit; fi
+        if [[ $1 == --version ]]; then emit_version 'Ncat: Version @VERSION@ ( https://nmap.org/ncat )'; exit; fi
         if [[ $1 == --listen ]]; then
             printf '%s\n' "$$" >"$MOCK_PID_FILE"
             if [[ $MOCK_MODE == broken-listener ]]; then exit 7; fi
@@ -101,13 +118,21 @@ case "$program" in
         fi
         if [[ $MOCK_MODE == broken-echo ]]; then printf 'broken\n'; else cat; fi
         ;;
-    nping|gdbserver) [[ $1 == --version ]] ;;
+    nping)
+        [[ $1 == --version ]]
+        printf '\n'
+        emit_version 'Nping version @VERSION@ ( https://nmap.org/nping )'
+        ;;
+    gdbserver)
+        [[ $1 == --version ]]
+        emit_version 'GNU gdbserver (GDB) @VERSION@'
+        ;;
     tcpdump)
-        if [[ $1 == --version ]]; then printf 'tcpdump version 1.0\n'; exit; fi
+        if [[ $1 == --version ]]; then emit_version 'tcpdump version @VERSION@'; exit; fi
         [[ $1 == -n && $2 == -r && -s $3 ]]
         if [[ $MOCK_MODE != broken-capture ]]; then printf 'IP fixture: ICMP echo request\n'; fi
         ;;
-    ssh) [[ $1 == -V ]]; printf 'OpenSSH_1.0\n' ;;
+    ssh) [[ $1 == -V ]]; emit_version 'OpenSSH_@VERSION@, OpenSSL 4.1.1' ;;
     ssh-keygen)
         while (( $# )); do
             if [[ $1 == -f ]]; then touch "$2"; exit; fi
@@ -123,24 +148,29 @@ case "$program" in
         exit 99
         ;;
     socat)
-        if [[ $1 == -V ]]; then printf 'socat version 1.0\n#define WITH_OPENSSL 1\n'; exit; fi
+        if [[ $1 == -V ]]; then
+            printf 'socat by Fixture contributors\n'
+            emit_version 'socat version @VERSION@ on fixture-date'
+            printf '#define WITH_OPENSSL 1\n'
+            exit
+        fi
         [[ $* == '-u STDIN STDOUT' ]]
         if [[ $MOCK_MODE == broken-copy ]]; then printf 'broken\n'; else cat; fi
         ;;
     gdb)
-        if [[ $1 == --version ]]; then printf 'GNU gdb (GDB) 1.0\n'; exit; fi
+        if [[ $1 == --version ]]; then emit_version 'GNU gdb (GDB) @VERSION@'; exit; fi
         [[ $1 == -nx && $2 == -nh && $3 == -batch && $4 == -ex ]]
         if [[ $MOCK_MODE == broken-expression ]]; then printf '41\n'; else printf '42\n'; fi
         ;;
     strace)
-        if [[ $1 == -V ]]; then printf 'strace -- version 1.0\n'; exit; fi
+        if [[ $1 == -V ]]; then emit_version 'strace -- version @VERSION@'; exit; fi
         [[ $MOCK_ARCH == x86 || $MOCK_ARCH == x86_64 ]]
         [[ $1 == -o && -x $3 ]]
         "$3"
         if [[ $MOCK_MODE == broken-trace ]]; then printf 'exit_group(1)\n' >"$2"; else printf 'exit_group(0)\n' >"$2"; fi
         ;;
     tcprewrite)
-        if [[ $1 == --version ]]; then printf 'tcprewrite version: 1.0\n'; exit; fi
+        if [[ $1 == --version ]]; then emit_version 'tcprewrite version: @VERSION@ (build fixture)'; exit; fi
         for argument in "$@"; do
             case "$argument" in --infile=*) input=${argument#*=} ;; --outfile=*) output=${argument#*=} ;; esac
         done
@@ -150,7 +180,7 @@ case "$program" in
         fi
         ;;
     tcpcapinfo)
-        if [[ $1 == --version ]]; then exit; fi
+        if [[ $1 == --version ]]; then emit_version 'tcpcapinfo version: @VERSION@ (build fixture)'; exit; fi
         [[ -s $1 ]]
         if [[ $MOCK_MODE == broken-pcap ]]; then printf 'bad capture\n'; else printf '1\t66\t66\t0.0\tfixture\tOK\n'; fi
         ;;
@@ -200,7 +230,7 @@ run_validate() {
     fi
 }
 
-export MOCK_MODE=current
+export MOCK_MODE=current MOCK_BAD_PROGRAM=
 for architecture in x86 x86_64 armhf aarch64; do
     export MOCK_ARCH=$architecture
     for tool in nmap tcpdump openssh socat gdb strace tcpreplay; do run_validate "$tool" 0; done
@@ -222,5 +252,16 @@ for pair in 'nmap missing-data' 'nmap broken-provider' 'nmap broken-listener' 'n
     export MOCK_MODE
     run_validate "$tool" 1
 done
+
+for mode in prefix-version suffix-version wrong-version version-decoy duplicate-version; do
+    export MOCK_MODE=$mode MOCK_BAD_PROGRAM=
+    for tool in nmap tcpdump openssh socat gdb strace tcpreplay; do run_validate "$tool" 1; done
+    for pair in 'nmap ncat' 'nmap nping' 'gdb gdbserver' 'tcpreplay tcpcapinfo'; do
+        read -r tool MOCK_BAD_PROGRAM <<<"$pair"
+        export MOCK_BAD_PROGRAM
+        run_validate "$tool" 1
+    done
+done
+export MOCK_BAD_PROGRAM=
 
 printf 'binary validation tests passed\n'
