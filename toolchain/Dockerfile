@@ -77,7 +77,10 @@ RUN set -eux; \
     rm "$archive"; \
     compiler="/opt/x-tools/${TOOLCHAIN_TRIPLE}/bin/${TOOLCHAIN_TRIPLE}-gcc"; \
     test -x "$compiler"; \
-    test "$("$compiler" -dumpmachine)" = "$TOOLCHAIN_TRIPLE"; \
+    compiler_machine=$("$compiler" -dumpmachine) || { \
+        printf 'Cannot determine compiler target.\n' >&2; exit 1; \
+    }; \
+    test "$compiler_machine" = "$TOOLCHAIN_TRIPLE"; \
     printf 'int main(void) { return 0; }\n' | "$compiler" -static -x c - -o /tmp/toolchain-smoke; \
     program_headers=$(readelf --program-headers /tmp/toolchain-smoke); \
     if printf '%s\n' "$program_headers" | grep -q INTERP; then \

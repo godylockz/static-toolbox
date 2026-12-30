@@ -69,7 +69,7 @@ for mode in failed corrupt; do
     grep -Fq 'Verified toolchain download failed' "$test_dir/log"
 done
 
-python3 - "$root/toolchain/Dockerfile" "$test_dir/check-static.sh" <<'PY'
+python3 - "$root/toolchain/Dockerfile" "$test_dir/check-static.sh" "$test_dir/check-target.sh" <<'PY'
 from pathlib import Path
 import sys
 
@@ -78,7 +78,31 @@ start = next(i for i, line in enumerate(lines) if line.strip().startswith('progr
 end = next(i for i in range(start, len(lines)) if lines[i].strip().startswith('rm /tmp/toolchain-smoke'))
 script = ' '.join(line.removesuffix(' \\').strip() for line in lines[start:end])
 Path(sys.argv[2]).write_text(script.replace('/tmp/toolchain-smoke', '"$MOCK_SMOKE"') + '\n')
+start = next(i for i, line in enumerate(lines) if line.strip().startswith('compiler_machine='))
+end = next(i for i in range(start, len(lines)) if lines[i].strip().startswith("printf 'int main"))
+script = ' '.join(line.removesuffix(' \\').strip() for line in lines[start:end])
+Path(sys.argv[3]).write_text('compiler="$MOCK_COMPILER"; ' + script + '\n')
 PY
+cat >"$test_dir/compiler" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == -dumpmachine ]] || exit 2
+printf '%s\n' "$MOCK_COMPILER_MACHINE"
+exit "$MOCK_COMPILER_STATUS"
+EOF
+chmod +x "$test_dir/compiler"
+export MOCK_COMPILER="$test_dir/compiler" MOCK_COMPILER_MACHINE="$TOOLCHAIN_TRIPLE" MOCK_COMPILER_STATUS=0
+sh -e "$test_dir/check-target.sh"
+export MOCK_COMPILER_STATUS=7
+if sh -e "$test_dir/check-target.sh" >"$test_dir/target-failure.log" 2>&1; then
+    printf 'Failed compiler target probe unexpectedly passed\n' >&2
+    exit 1
+fi
+grep -Fq 'Cannot determine compiler target' "$test_dir/target-failure.log"
+export MOCK_COMPILER_STATUS=0 MOCK_COMPILER_MACHINE=wrong-target
+if sh -e "$test_dir/check-target.sh" >"$test_dir/target-failure.log" 2>&1; then
+    printf 'Incorrect compiler target unexpectedly passed\n' >&2
+    exit 1
+fi
 cat >"$test_dir/bin/readelf" <<'EOF'
 #!/usr/bin/env bash
 case "$MOCK_READELF_MODE" in
