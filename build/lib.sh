@@ -113,14 +113,22 @@ prepare_archive() {
     local destination="${SOURCE_DIRECTORY}/${name}"
     local completion_marker="${destination}/.static-toolbox-extracted"
 
-    if [[ -f "$completion_marker" ]]; then
+    if [[ -f "$completion_marker" ]] && \
+        [[ $(cat "$completion_marker") == "$expected_sha256" ]]; then
         return
     fi
 
     download_file "$url" "$expected_sha256" "$archive"
-    mkdir -p "$destination"
-    tar --extract --file "$archive" --directory "$destination" --strip-components=1
-    touch "$completion_marker"
+    local extraction_directory
+    extraction_directory=$(mktemp -d "${destination}.partial.XXXXXX")
+    if ! tar --extract --file "$archive" --directory "$extraction_directory" \
+        --strip-components=1; then
+        rm -rf -- "$extraction_directory"
+        die "archive extraction failed for ${name}"
+    fi
+    printf '%s\n' "$expected_sha256" >"${extraction_directory}/.static-toolbox-extracted"
+    rm -rf -- "$destination"
+    mv -- "$extraction_directory" "$destination"
 }
 
 prepare_git_source() {
@@ -133,9 +141,9 @@ prepare_git_source() {
     local expected_commit=$3
     local destination="${SOURCE_DIRECTORY}/${name}"
 
-    if [[ -d "${destination}/.git" ]]; then
-        local existing_commit
-        existing_commit=$(git -C "$destination" rev-parse HEAD)
+    local existing_commit
+    if [[ -d "${destination}/.git" ]] && \
+        existing_commit=$(git -C "$destination" rev-parse --verify HEAD 2>/dev/null); then
         [[ "$existing_commit" == "$expected_commit" ]] || \
             die "unexpected ${name} commit: ${existing_commit}"
         return
@@ -143,9 +151,17 @@ prepare_git_source() {
 
     mkdir -p "$destination"
     git -C "$destination" init --quiet
-    git -C "$destination" remote add origin "$repository_url"
-    git -C "$destination" fetch --quiet --depth=1 origin "$expected_commit"
-    git -C "$destination" checkout --quiet --detach FETCH_HEAD
+    if git -C "$destination" remote get-url origin >/dev/null 2>&1; then
+        git -C "$destination" remote set-url origin "$repository_url"
+    else
+        git -C "$destination" remote add origin "$repository_url"
+    fi
+    if ! git -C "$destination" fetch --quiet --depth=1 origin "$expected_commit"; then
+        die "source fetch failed for ${name}"
+    fi
+    if ! git -C "$destination" checkout --quiet --detach FETCH_HEAD; then
+        die "source checkout failed for ${name}"
+    fi
 
     local actual_commit
     actual_commit=$(git -C "$destination" rev-parse HEAD)
@@ -200,7 +216,7 @@ install_host_toolchain() {
 }
 
 lib_build_openssl() {
-    OPENSSL_PREFIX="${DEPENDENCY_DIRECTORY}/openssl-${CURRENT_ARCH}"
+    OPENSSL_PREFIX="${DEPENDENCY_DIRECTORY}/openssl-${OPENSSL_VERSION}-${OPENSSL_SOURCE_SHA256}-${CURRENT_ARCH}"
     if [[ -f "${OPENSSL_PREFIX}/lib/libssl.a" ]]; then
         export OPENSSL_PREFIX
         return
@@ -227,7 +243,7 @@ lib_build_openssl() {
 }
 
 lib_build_zlib() {
-    ZLIB_PREFIX="${DEPENDENCY_DIRECTORY}/zlib-${CURRENT_ARCH}"
+    ZLIB_PREFIX="${DEPENDENCY_DIRECTORY}/zlib-${ZLIB_VERSION}-${ZLIB_SOURCE_SHA256}-${CURRENT_ARCH}"
     if [[ -f "${ZLIB_PREFIX}/lib/libz.a" ]]; then
         export ZLIB_PREFIX
         return
@@ -245,7 +261,7 @@ lib_build_zlib() {
 }
 
 lib_build_libpcap() {
-    LIBPCAP_PREFIX="${DEPENDENCY_DIRECTORY}/libpcap-${CURRENT_ARCH}"
+    LIBPCAP_PREFIX="${DEPENDENCY_DIRECTORY}/libpcap-${LIBPCAP_VERSION}-${LIBPCAP_SOURCE_SHA256}-${CURRENT_ARCH}"
     if [[ -f "${LIBPCAP_PREFIX}/lib/libpcap.a" ]]; then
         export LIBPCAP_PREFIX
         return
@@ -273,7 +289,7 @@ lib_build_libpcap() {
 }
 
 lib_build_gmp() {
-    GMP_PREFIX="${DEPENDENCY_DIRECTORY}/gmp-${CURRENT_ARCH}"
+    GMP_PREFIX="${DEPENDENCY_DIRECTORY}/gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-${CURRENT_ARCH}"
     if [[ -f "${GMP_PREFIX}/lib/libgmp.a" ]]; then
         export GMP_PREFIX
         return
@@ -282,7 +298,7 @@ lib_build_gmp() {
     prepare_archive "gmp-${GMP_VERSION}" "$GMP_SOURCE_URL" \
         "$GMP_SOURCE_SHA256" "gmp-${GMP_VERSION}.tar.xz"
     local source_dir="${SOURCE_DIRECTORY}/gmp-${GMP_VERSION}"
-    local build_dir="${BUILD_DIRECTORY}/gmp-build-${CURRENT_ARCH}"
+    local build_dir="${BUILD_DIRECTORY}/gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-build-${CURRENT_ARCH}"
     mkdir -p "$build_dir"
     pushd "$build_dir" >/dev/null || return
     CC=gcc CFLAGS="$GCC_OPTS" LDFLAGS=-static "$source_dir/configure" \
@@ -298,7 +314,7 @@ lib_build_gmp() {
 }
 
 lib_build_mpfr() {
-    MPFR_PREFIX="${DEPENDENCY_DIRECTORY}/mpfr-${CURRENT_ARCH}"
+    MPFR_PREFIX="${DEPENDENCY_DIRECTORY}/mpfr-${MPFR_VERSION}-${MPFR_SOURCE_SHA256}-gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-${CURRENT_ARCH}"
     if [[ -f "${MPFR_PREFIX}/lib/libmpfr.a" ]]; then
         export MPFR_PREFIX
         return
@@ -308,7 +324,7 @@ lib_build_mpfr() {
     prepare_archive "mpfr-${MPFR_VERSION}" "$MPFR_SOURCE_URL" \
         "$MPFR_SOURCE_SHA256" "mpfr-${MPFR_VERSION}.tar.xz"
     local source_dir="${SOURCE_DIRECTORY}/mpfr-${MPFR_VERSION}"
-    local build_dir="${BUILD_DIRECTORY}/mpfr-build-${CURRENT_ARCH}"
+    local build_dir="${BUILD_DIRECTORY}/mpfr-${MPFR_VERSION}-${MPFR_SOURCE_SHA256}-gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-build-${CURRENT_ARCH}"
     mkdir -p "$build_dir"
     pushd "$build_dir" >/dev/null || return
     CC=gcc CFLAGS="$GCC_OPTS" LDFLAGS=-static "$source_dir/configure" \
