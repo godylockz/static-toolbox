@@ -82,7 +82,8 @@ try {
     Invoke-CheckedNative perl @('Configure', 'VC-WIN32', 'no-asm', 'no-module', 'no-tests',
         "--prefix=$aux/OpenSSL", "--openssldir=$aux/OpenSSL/ssl", '--libdir=lib')
     Invoke-CheckedNative nmake @('/nologo', 'build_libs')
-    Invoke-CheckedNative nmake @('/nologo', 'install_sw')
+    # install_dev also installs runtime DLLs without building the unused OpenSSL CLI.
+    Invoke-CheckedNative nmake @('/nologo', 'install_dev')
 } finally { Pop-Location }
 
 # The distribution targets VS2019; select the installed VS2022 toolset consistently.
