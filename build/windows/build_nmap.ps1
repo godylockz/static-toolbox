@@ -38,7 +38,7 @@ Expand-Archive -LiteralPath $npcapArchive -DestinationPath "$aux/Npcap"
 $openssl = Join-Path $WorkDirectory "openssl-$($pins.OPENSSL_VERSION)"
 Push-Location $openssl
 try {
-    Invoke-CheckedNative perl @('Configure', 'VC-WIN32', 'no-asm', 'no-tests',
+    Invoke-CheckedNative perl @('Configure', 'VC-WIN32', 'no-asm', 'no-module', 'no-tests',
         "--prefix=$aux/OpenSSL", "--openssldir=$aux/OpenSSL/ssl", '--libdir=lib')
     Invoke-CheckedNative nmake @('/nologo', 'build_libs')
     Invoke-CheckedNative nmake @('/nologo', 'install_sw')
@@ -86,6 +86,23 @@ foreach ($license in @{
     Copy-Item -LiteralPath "$nmap/$($license.Key)" -Destination "$stage/LICENSES/$($license.Value)"
 }
 Copy-Item -LiteralPath "$openssl/LICENSE.txt" -Destination "$stage/LICENSES/OpenSSL-LICENSE.txt"
+$providerSource = Join-Path $WorkDirectory 'provider-smoke.c'
+$providerProgram = Join-Path $WorkDirectory 'provider-smoke.exe'
+@'
+#include <openssl/provider.h>
+int main(void) {
+    OSSL_PROVIDER *normal = OSSL_PROVIDER_load(NULL, "default");
+    OSSL_PROVIDER *legacy = OSSL_PROVIDER_load(NULL, "legacy");
+    int failed = normal == NULL || legacy == NULL;
+    OSSL_PROVIDER_unload(legacy);
+    OSSL_PROVIDER_unload(normal);
+    return failed;
+}
+'@ | Set-Content -LiteralPath $providerSource -Encoding ascii
+Invoke-CheckedNative cl.exe @('/nologo', '/MD', $providerSource, "/I$aux/OpenSSL/include",
+    '/link', "/LIBPATH:$aux/OpenSSL/lib", 'libcrypto.lib', "/OUT:$providerProgram")
+# Validate the staged DLLs after removing the build-time installation path.
+Rename-Item -LiteralPath "$aux/OpenSSL" -NewName 'OpenSSL-build-only'
 Get-Content -LiteralPath "$root/build/versions.env", "$PSScriptRoot/versions.env" |
     Set-Content -LiteralPath "$stage/SOURCE-MANIFEST.env" -Encoding utf8
 @"
@@ -97,6 +114,11 @@ The Npcap driver and installer are not bundled.
 
 function Test-NmapPackage {
     param([string]$Directory)
+    $previousPath = $env:PATH
+    try {
+        $env:PATH = "$Directory;$previousPath"
+        Invoke-CheckedNative $providerProgram
+    } finally { $env:PATH = $previousPath }
     foreach ($program in 'nmap', 'ncat', 'nping') {
         $output = & "$Directory/$program.exe" --version 2>&1
         if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch [regex]::Escape($pins.NMAP_VERSION)) {
