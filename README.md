@@ -33,13 +33,30 @@ and run weekly to detect build-environment regressions. The shared workflow:
    source commit;
 3. checks every executable's architecture and rejects ELF interpreters or dynamic
    dependencies;
-4. runs version checks and tool-specific smoke tests, including a localhost Nmap
-   scan and offline tcpdump packet parsing;
+4. runs bounded version and functional smoke tests, including localhost Nmap/Ncat
+   traffic, packet parsing and rewriting, socat I/O, GDB expressions, native strace
+   tracing, and OpenSSH key/configuration checks;
 5. creates deterministic `tar.gz` artifacts, verifies their checksums, and publishes
    all four architectures as a GitHub release.
 
 The workflow run artifacts expire after 30 days. Releases are the durable download
 location.
+
+Linux release publication is limited to the current default-branch commit.
+Publication jobs queue per tool and version; an older build cannot overwrite a
+newer default-branch build. A default-branch change, including a documentation
+change, requires a fresh publication run. Pull requests and manual feature-branch
+runs still build and validate their artifacts, but do not publish releases.
+
+ARM runtime checks use QEMU. Native Nmap/Ncat network checks and strace tracing
+run on x86 and x86_64; ARM strace is limited to its version check because user-mode
+QEMU does not support the required ptrace operations. Smoke tests use controlled
+locale and TLS configuration. OpenSSL providers are built into the portable
+libraries so the tools can load them without build-machine module paths.
+
+Toolchain image builds run compiler smoke tests and a vulnerability scan before
+publication. Image workflows queue without canceling active jobs. Only the current
+default-branch commit can publish, from the default branch or a `toolchain-*` tag.
 
 The daily upstream version check fails when a stable release differs from its
 source pin. Lookup failures are reported separately for each source, and the
@@ -62,7 +79,6 @@ The remaining upstream access is intentional:
 | Nmap, OpenSSH, GDB | Release archives | GitHub has no uploaded distribution archives matching the pinned sources. |
 | GMP, MPFR | Version checks and release archives | Available GitHub mirrors lack current, authoritative release tags and archives. |
 | socat | Version tags and pinned Git checkout | Upstream identifies repo.or.cz as its repository; no endorsed GitHub mirror is available. |
-| Nmap for Windows | Auxiliary build files over SVN | The Windows workflow uses upstream's separate SVN auxiliary tree. |
 
 GitHub-generated source snapshots are not substituted for distribution archives:
 they differ in content or archive bytes and can omit generated build files.
@@ -89,8 +105,17 @@ Optional integrations that reduce portability are disabled:
 - tcpreplay uses libpcap injection without optional libdnet, AF_XDP, or io_uring
   backends.
 
-The separate Visual Studio Nmap workflow is a Windows build and is not covered by
-the Linux static-link guarantees above.
+The separate Visual Studio Nmap workflow builds a portable Windows x86 ZIP with
+`nmap.exe`, `ncat.exe`, `nping.exe`, runtime DLLs, and Nmap data files. It does not
+build Zenmap or an installer. It uses the pinned official Nmap and OpenSSL source
+archives and a checksum-pinned Npcap SDK. Install the Microsoft Visual C++ x86
+Redistributable if needed, and install Npcap separately for raw-packet and capture
+operations. The Npcap driver and installer are not bundled.
+
+The Windows workflow checks executable versions, a localhost TCP connect scan,
+and NSE data loading before and after ZIP extraction. Its ZIP and SHA-256 file are
+available as workflow artifacts. Windows builds are not covered by the Linux
+static-link guarantees above.
 
 ## Local build
 
@@ -114,3 +139,9 @@ docker run --rm \
 
 Run the matching `build/validate.sh` and `build/package.sh` commands after the build,
 as shown in `.github/workflows/reusable-build-linux.yml`.
+
+Dependency caches include source pins, toolchain image, compiler identity, build
+flags, and recipe content. Changed inputs select isolated build trees and cached
+installations are reused only after installation completes. Source downloads and
+Git fetches have request deadlines and bounded retries; downloaded archives must
+pass their pinned checksum before extraction.
