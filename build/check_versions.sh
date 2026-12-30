@@ -88,14 +88,18 @@ lookup_error() {
 stale=0
 lookup_failed=0
 printf '# Static source version check\n\n'
-check_source Nmap "$NMAP_VERSION" https://nmap.org/dist/ \
-    'nmap-[0-9]+([.][0-9]+)+[.]tar[.]bz2' 's/^nmap-//; s/[.]tar[.]bz2$//'
-check_source tcpdump "$TCPDUMP_VERSION" https://www.tcpdump.org/release/ \
-    'tcpdump-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^tcpdump-//; s/[.]tar[.]xz$//'
-check_source libpcap "$LIBPCAP_VERSION" https://www.tcpdump.org/release/ \
-    'libpcap-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^libpcap-//; s/[.]tar[.]xz$//'
-check_source OpenSSH "$OPENSSH_VERSION" https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/ \
-    'openssh-[0-9]+([.][0-9]+)+p[0-9]+[.]tar[.]gz' 's/^openssh-//; s/[.]tar[.]gz$//'
+# Nmap's GitHub tags lag releases; its changelog records stable release headings.
+check_source Nmap "$NMAP_VERSION" https://raw.githubusercontent.com/nmap/nmap/master/CHANGELOG \
+    '^Nmap [0-9]+([.][0-9]+)+ \[' 's/^Nmap //; s/ \[$//'
+check_source tcpdump "$TCPDUMP_VERSION" https://github.com/the-tcpdump-group/tcpdump.git \
+    'refs/tags/tcpdump-[0-9]+([.][0-9]+)+(\^\{\})?$' \
+    's#^refs/tags/tcpdump-##; s/\^\{\}$//' 'refs/tags/tcpdump-*'
+check_source libpcap "$LIBPCAP_VERSION" https://github.com/the-tcpdump-group/libpcap.git \
+    'refs/tags/libpcap-[0-9]+([.][0-9]+)+(\^\{\})?$' \
+    's#^refs/tags/libpcap-##; s/\^\{\}$//' 'refs/tags/libpcap-*'
+check_source OpenSSH "$OPENSSH_VERSION" https://github.com/openssh/openssh-portable.git \
+    'refs/tags/V_[0-9]+_[0-9]+_P[0-9]+(\^\{\})?$' \
+    's#^refs/tags/V_##; s/_P/p/; s/_/./g; s/\^\{\}$//' 'refs/tags/V_*'
 check_source OpenSSL "$OPENSSL_VERSION" https://github.com/openssl/openssl.git \
     'refs/tags/openssl-[0-9]+([.][0-9]+)+(\^\{\})?$' \
     's#^refs/tags/openssl-##; s/\^\{\}$//' 'refs/tags/openssl-*'
@@ -106,14 +110,16 @@ check_source zlib "$ZLIB_VERSION" https://github.com/madler/zlib.git \
 check_source socat "$SOCAT_VERSION" "$SOCAT_GIT_URL" \
     'refs/tags/tag-[0-9]+([.][0-9]+)+(\^\{\})?$' \
     's#^refs/tags/tag-##; s/\^\{\}$//' 'refs/tags/tag-*'
-check_source GDB "$GDB_VERSION" https://ftp.gnu.org/gnu/gdb/ \
-    'gdb-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^gdb-//; s/[.]tar[.]xz$//'
+check_source GDB "$GDB_VERSION" https://github.com/gnutools/binutils-gdb.git \
+    'refs/tags/gdb-[0-9]+([.][0-9]+)+-release(\^\{\})?$' \
+    's#^refs/tags/gdb-##; s/\^\{\}$//; s/-release$//' 'refs/tags/gdb-*-release*'
 check_source GMP "$GMP_VERSION" https://ftp.gnu.org/gnu/gmp/ \
     'gmp-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^gmp-//; s/[.]tar[.]xz$//'
 check_source MPFR "$MPFR_VERSION" https://www.mpfr.org/mpfr-current/ \
     'mpfr-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^mpfr-//; s/[.]tar[.]xz$//'
-check_source strace "$STRACE_VERSION" https://strace.io/files/ \
-    'href="[0-9]+([.][0-9]+)+/' 's/^href="//; s#/$##'
+check_source strace "$STRACE_VERSION" https://github.com/strace/strace.git \
+    'refs/tags/v[0-9]+([.][0-9]+)+(\^\{\})?$' \
+    's#^refs/tags/v##; s/\^\{\}$//' 'refs/tags/v*'
 check_source tcpreplay "$TCPREPLAY_VERSION" https://github.com/appneta/tcpreplay.git \
     'refs/tags/v[0-9]+([.][0-9]+)+(\^\{\})?$' \
     's#^refs/tags/v##; s/\^\{\}$//' 'refs/tags/v*'

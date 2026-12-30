@@ -48,6 +48,25 @@ exit status 0 means all pins match, 1 means version drift, and 2 means a lookup
 failed. HTTP and Git lookups have deadlines and retries. The same workflow runs
 the offline regression tests in `tests/` before checking upstream releases.
 
+Version checks use upstream GitHub tags where available. Nmap uses stable release
+headings in its official GitHub changelog because its tags can lag releases. GDB
+uses the GNU toolchain maintainers' `gnutools/binutils-gdb` mirror. tcpdump and
+libpcap archives come from a pinned commit of the maintainers' GitHub website
+repository; strace uses its uploaded GitHub release archive. These downloads keep
+the existing source checksums.
+
+The remaining upstream access is intentional:
+
+| Projects | Remaining access | Reason |
+| --- | --- | --- |
+| Nmap, OpenSSH, GDB | Release archives | GitHub has no uploaded distribution archives matching the pinned sources. |
+| GMP, MPFR | Version checks and release archives | Available GitHub mirrors lack current, authoritative release tags and archives. |
+| socat | Version tags and pinned Git checkout | Upstream identifies repo.or.cz as its repository; no endorsed GitHub mirror is available. |
+| Nmap for Windows | Auxiliary build files over SVN | The Windows workflow uses upstream's separate SVN auxiliary tree. |
+
+GitHub-generated source snapshots are not substituted for distribution archives:
+they differ in content or archive bytes and can omit generated build files.
+
 ## Static Linux scope
 
 These are musl-linked Linux executables, not OCI container images. Static linkage
