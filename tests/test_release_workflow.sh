@@ -39,6 +39,10 @@ case "$1" in
             lookup-failure) exit 128 ;;
             malformed) printf 'not-a-sha\trefs/heads/%s\n' "$DEFAULT_BRANCH" ;;
             wrong-ref) printf '%s\trefs/heads/feature\n' "$MOCK_DEFAULT_SHA" ;;
+            multiline)
+                printf '%s\trefs/heads/%s\n' "$MOCK_DEFAULT_SHA" "$DEFAULT_BRANCH"
+                printf '%s\trefs/heads/feature\n' "$MOCK_DEFAULT_SHA" ;;
+            trailing-data) printf '%s\trefs/heads/%s\textra\n' "$MOCK_DEFAULT_SHA" "$DEFAULT_BRANCH" ;;
             *) printf '%s\trefs/heads/%s\n' "$MOCK_DEFAULT_SHA" "$DEFAULT_BRANCH" ;;
         esac
         ;;
@@ -132,10 +136,10 @@ run_publish retry 0
 MOCK_GOOD_AFTER=1
 run_publish lookup-failure 1
 [[ $(wc -l <"$MOCK_GIT_LOG") == 3 && ! -s "$MOCK_GH_LOG" ]]
-run_publish malformed 2
-[[ ! -s "$MOCK_GH_LOG" ]]
-run_publish wrong-ref 2
-[[ ! -s "$MOCK_GH_LOG" ]]
+for response in malformed wrong-ref multiline trailing-data; do
+    run_publish "$response" 2
+    [[ ! -s "$MOCK_GH_LOG" ]]
+done
 
 # Repositories with a renamed default branch still publish from that branch only.
 DEFAULT_BRANCH=trunk GITHUB_REF=refs/heads/trunk

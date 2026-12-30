@@ -192,8 +192,8 @@ jobs:
             fi
             sleep "$attempt"
           done
-          read -r default_sha default_ref <<<"$remote_ref"
-          if [[ ! $default_sha =~ ^[0-9a-f]{40}$ || $default_ref != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+          default_sha=${remote_ref%%$'\t'*}
+          if [[ ! $default_sha =~ ^[0-9a-f]{40}$ || $remote_ref != "$default_sha"$'\t'"refs/heads/${DEFAULT_BRANCH}" ]]; then
             printf 'Invalid default-branch reference response.\n' >&2
             exit 2
           fi
