@@ -156,7 +156,8 @@ function Test-NmapPackage {
     $programs = @(Get-ChildItem -LiteralPath $Directory -Filter '*.exe' -Recurse | ForEach-Object Name | Sort-Object)
     if (Compare-Object $expectedPrograms $programs) { throw 'Unexpected executables in the Windows package.' }
     $services = @(Get-Service -Name npcap, npf -ErrorAction SilentlyContinue)
-    Write-Output "Npcap/WinPcap services on the runner: $($services.Name -join ', ')"
+    $serviceNames = @($services | ForEach-Object Name)
+    Write-Output "Npcap/WinPcap services on the runner: $($serviceNames -join ', ')"
     foreach ($location in 'System32', 'SysWOW64') {
         foreach ($subdirectory in '', 'Npcap') {
             $captureDll = Join-Path $env:SystemRoot "$location/$subdirectory/wpcap.dll"
