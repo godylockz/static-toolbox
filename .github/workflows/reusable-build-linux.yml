@@ -129,8 +129,15 @@ jobs:
   release:
     name: Release ${{ inputs.tool }} ${{ needs.metadata.outputs.version }}
     needs: [metadata, build]
-    if: github.event_name != 'pull_request'
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: release-${{ github.repository }}-${{ inputs.tool }}-${{ needs.metadata.outputs.version }}
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     steps:
@@ -161,8 +168,42 @@ jobs:
           RELEASE_DIRECTORY: ${{ runner.temp }}/releases
           RELEASE_TAG: ${{ inputs.tool }}-v${{ needs.metadata.outputs.version }}
           RELEASE_TITLE: ${{ inputs.tool }} v${{ needs.metadata.outputs.version }} Linux static builds
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          if [[ $GITHUB_REF != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            printf 'Skipping publication outside the default branch.\n'
+            exit 0
+          fi
+          case "$GITHUB_EVENT_NAME" in
+            push|schedule|workflow_dispatch) ;;
+            *) printf 'Skipping publication for event %s.\n' "$GITHUB_EVENT_NAME"; exit 0 ;;
+          esac
+
+          remote_ref=
+          for attempt in 1 2 3; do
+            if remote_ref=$(GIT_TERMINAL_PROMPT=0 timeout --kill-after=5s 30s \
+              git ls-remote --exit-code origin "refs/heads/${DEFAULT_BRANCH}"); then
+              break
+            fi
+            if (( attempt == 3 )); then
+              printf 'Unable to resolve the current default branch.\n' >&2
+              exit 1
+            fi
+            sleep "$attempt"
+          done
+          read -r default_sha default_ref <<<"$remote_ref"
+          if [[ ! $default_sha =~ ^[0-9a-f]{40}$ || $default_ref != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            printf 'Invalid default-branch reference response.\n' >&2
+            exit 2
+          fi
+          # Any default-branch change, including docs-only changes, requires a fresh run.
+          if [[ $GITHUB_SHA != "$default_sha" ]]; then
+            printf 'Skipping superseded commit %s; default branch is now %s.\n' \
+              "$GITHUB_SHA" "$default_sha"
+            exit 0
+          fi
+
           shopt -s globstar nullglob
           release_files=("${RELEASE_DIRECTORY}"/**/*.tar.gz "${RELEASE_DIRECTORY}"/**/*.sha256)
           [[ ${#release_files[@]} -eq 8 ]]
