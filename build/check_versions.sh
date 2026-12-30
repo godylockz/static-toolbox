@@ -8,15 +8,42 @@ source "${ROOT_DIRECTORY}/build/versions.env"
 source "${ROOT_DIRECTORY}/toolchain/versions.env"
 
 curl_page() {
-    curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
-        --retry 3 "$1"
+    local attempt page
+    for attempt in 1 2 3; do
+        # Discard failed responses so partial bodies cannot affect version parsing.
+        if page=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --fail --location --silent --show-error --connect-timeout 10 --max-time 30 "$1"); then
+            printf '%s\n' "$page"
+            return
+        fi
+        if (( attempt < 3 )); then
+            sleep "$attempt"
+        fi
+    done
+    return 2
 }
 
-require_version() {
-    if [[ -z $2 ]]; then
-        printf 'Unable to resolve the current %s version.\n' "$1" >&2
-        exit 2
+git_tags() {
+    local attempt tags
+    for attempt in 1 2 3; do
+        if tags=$(GIT_TERMINAL_PROMPT=0 timeout --kill-after=5s 30s \
+            git ls-remote --tags "$1" "$2"); then
+            printf '%s\n' "$tags"
+            return
+        fi
+        if (( attempt < 3 )); then
+            sleep "$attempt"
+        fi
+    done
+    return 2
+}
+
+version_from_text() {
+    local matches
+    if ! matches=$(grep -Eo "$2" <<<"$1"); then
+        return 2
     fi
+    sed -E "$3" <<<"$matches" | LC_ALL=C sort -Vu | tail -1
 }
 
 check_version() {
@@ -24,7 +51,6 @@ check_version() {
     local pinned=$2
     local current=$3
 
-    require_version "$name" "$current"
     if [[ $pinned == "$current" ]]; then
         printf -- "- %s: \`%s\` (current)\n" "$name" "$pinned"
     else
@@ -33,70 +59,66 @@ check_version() {
     fi
 }
 
-nmap_page=$(curl_page https://nmap.org/dist/)
-nmap_current=$(grep -Eo 'nmap-[0-9]+([.][0-9]+)+[.]tar[.]bz2' <<<"$nmap_page" | \
-    sed -E 's/^nmap-//; s/[.]tar[.]bz2$//' | sort -Vu | tail -1)
+check_source() {
+    local name=$1 pinned=$2 url=$3 pattern=$4 transform=$5
+    local data current
+    if [[ $# -eq 6 ]]; then
+        if ! data=$(git_tags "$url" "$6"); then
+            lookup_error "$name" "$pinned" "$url"
+            return
+        fi
+    elif ! data=$(curl_page "$url"); then
+        lookup_error "$name" "$pinned" "$url"
+        return
+    fi
 
-tcpdump_page=$(curl_page https://www.tcpdump.org/release/)
-tcpdump_current=$(grep -Eo 'tcpdump-[0-9]+([.][0-9]+)+[.]tar[.]xz' <<<"$tcpdump_page" | \
-    sed -E 's/^tcpdump-//; s/[.]tar[.]xz$//' | sort -Vu | tail -1)
-libpcap_current=$(grep -Eo 'libpcap-[0-9]+([.][0-9]+)+[.]tar[.]xz' <<<"$tcpdump_page" | \
-    sed -E 's/^libpcap-//; s/[.]tar[.]xz$//' | sort -Vu | tail -1)
+    if current=$(version_from_text "$data" "$pattern" "$transform") && [[ -n $current ]]; then
+        check_version "$name" "$pinned" "$current"
+    else
+        lookup_error "$name" "$pinned" "$url"
+    fi
+}
 
-openssh_page=$(curl_page https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/)
-openssh_current=$(grep -Eo 'openssh-[0-9]+([.][0-9]+)+p[0-9]+[.]tar[.]gz' \
-    <<<"$openssh_page" | sed -E 's/^openssh-//; s/[.]tar[.]gz$//' | sort -Vu | tail -1)
-
-zlib_page=$(curl_page https://zlib.net/)
-zlib_current=$(grep -Eo 'zlib-[0-9]+([.][0-9]+)+[.]tar[.]gz' <<<"$zlib_page" | \
-    sed -E 's/^zlib-//; s/[.]tar[.]gz$//' | sort -Vu | tail -1)
-
-gdb_page=$(curl_page https://ftp.gnu.org/gnu/gdb/)
-gdb_current=$(grep -Eo 'gdb-[0-9]+([.][0-9]+)+[.]tar[.]xz' <<<"$gdb_page" | \
-    sed -E 's/^gdb-//; s/[.]tar[.]xz$//' | sort -Vu | tail -1)
-
-gmp_page=$(curl_page https://ftp.gnu.org/gnu/gmp/)
-gmp_current=$(grep -Eo 'gmp-[0-9]+([.][0-9]+)+[.]tar[.]xz' <<<"$gmp_page" | \
-    sed -E 's/^gmp-//; s/[.]tar[.]xz$//' | sort -Vu | tail -1)
-
-mpfr_page=$(curl_page https://www.mpfr.org/mpfr-current/)
-mpfr_current=$(grep -Eo 'mpfr-[0-9]+([.][0-9]+)+[.]tar[.]xz' <<<"$mpfr_page" | \
-    sed -E 's/^mpfr-//; s/[.]tar[.]xz$//' | sort -Vu | tail -1)
-
-strace_page=$(curl_page https://strace.io/files/)
-strace_current=$(grep -Eo 'href="[0-9]+([.][0-9]+)+/' <<<"$strace_page" | \
-    sed -E 's/^href="//; s#/$##' | sort -Vu | tail -1)
-
-openssl_current=$(git ls-remote --tags https://github.com/openssl/openssl.git \
-    'refs/tags/openssl-*' | \
-    sed -nE 's#.*refs/tags/openssl-([0-9]+([.][0-9]+)+)(\^\{\})?$#\1#p' | \
-    sort -Vu | tail -1)
-socat_current=$(git ls-remote --tags https://repo.or.cz/socat.git 'refs/tags/tag-*' | \
-    sed -nE 's#.*refs/tags/tag-([0-9]+([.][0-9]+)+)(\^\{\})?$#\1#p' | \
-    sort -Vu | tail -1)
-tcpreplay_current=$(git ls-remote --tags https://github.com/appneta/tcpreplay.git \
-    'refs/tags/v*' | \
-    sed -nE 's#.*refs/tags/v([0-9]+([.][0-9]+)+)(\^\{\})?$#\1#p' | \
-    sort -Vu | tail -1)
-toolchain_current=$(git ls-remote --tags https://github.com/cross-tools/musl-cross.git \
-    'refs/tags/[0-9]*' | \
-    sed -nE 's#.*refs/tags/([0-9]+)(\^\{\})?$#\1#p' | \
-    sort -Vu | tail -1)
+lookup_error() {
+    printf -- "- %s: pinned \`%s\`, **lookup failed** (%s)\n" "$1" "$2" "$3"
+    printf 'Unable to resolve the current %s version from %s.\n' "$1" "$3" >&2
+    lookup_failed=1
+}
 
 stale=0
+lookup_failed=0
 printf '# Static source version check\n\n'
-check_version Nmap "$NMAP_VERSION" "$nmap_current"
-check_version tcpdump "$TCPDUMP_VERSION" "$tcpdump_current"
-check_version libpcap "$LIBPCAP_VERSION" "$libpcap_current"
-check_version OpenSSH "$OPENSSH_VERSION" "$openssh_current"
-check_version OpenSSL "$OPENSSL_VERSION" "$openssl_current"
-check_version zlib "$ZLIB_VERSION" "$zlib_current"
-check_version socat "$SOCAT_VERSION" "$socat_current"
-check_version GDB "$GDB_VERSION" "$gdb_current"
-check_version GMP "$GMP_VERSION" "$gmp_current"
-check_version MPFR "$MPFR_VERSION" "$mpfr_current"
-check_version strace "$STRACE_VERSION" "$strace_current"
-check_version tcpreplay "$TCPREPLAY_VERSION" "$tcpreplay_current"
-check_version "musl cross-toolchain" "$TOOLCHAIN_RELEASE" "$toolchain_current"
+check_source Nmap "$NMAP_VERSION" https://nmap.org/dist/ \
+    'nmap-[0-9]+([.][0-9]+)+[.]tar[.]bz2' 's/^nmap-//; s/[.]tar[.]bz2$//'
+check_source tcpdump "$TCPDUMP_VERSION" https://www.tcpdump.org/release/ \
+    'tcpdump-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^tcpdump-//; s/[.]tar[.]xz$//'
+check_source libpcap "$LIBPCAP_VERSION" https://www.tcpdump.org/release/ \
+    'libpcap-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^libpcap-//; s/[.]tar[.]xz$//'
+check_source OpenSSH "$OPENSSH_VERSION" https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/ \
+    'openssh-[0-9]+([.][0-9]+)+p[0-9]+[.]tar[.]gz' 's/^openssh-//; s/[.]tar[.]gz$//'
+check_source OpenSSL "$OPENSSL_VERSION" https://github.com/openssl/openssl.git \
+    'refs/tags/openssl-[0-9]+([.][0-9]+)+(\^\{\})?$' \
+    's#^refs/tags/openssl-##; s/\^\{\}$//' 'refs/tags/openssl-*'
+check_source zlib "$ZLIB_VERSION" https://zlib.net/ \
+    'zlib-[0-9]+([.][0-9]+)+[.]tar[.]gz' 's/^zlib-//; s/[.]tar[.]gz$//'
+check_source socat "$SOCAT_VERSION" "$SOCAT_GIT_URL" \
+    'refs/tags/tag-[0-9]+([.][0-9]+)+(\^\{\})?$' \
+    's#^refs/tags/tag-##; s/\^\{\}$//' 'refs/tags/tag-*'
+check_source GDB "$GDB_VERSION" https://ftp.gnu.org/gnu/gdb/ \
+    'gdb-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^gdb-//; s/[.]tar[.]xz$//'
+check_source GMP "$GMP_VERSION" https://ftp.gnu.org/gnu/gmp/ \
+    'gmp-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^gmp-//; s/[.]tar[.]xz$//'
+check_source MPFR "$MPFR_VERSION" https://www.mpfr.org/mpfr-current/ \
+    'mpfr-[0-9]+([.][0-9]+)+[.]tar[.]xz' 's/^mpfr-//; s/[.]tar[.]xz$//'
+check_source strace "$STRACE_VERSION" https://strace.io/files/ \
+    'href="[0-9]+([.][0-9]+)+/' 's/^href="//; s#/$##'
+check_source tcpreplay "$TCPREPLAY_VERSION" https://github.com/appneta/tcpreplay.git \
+    'refs/tags/v[0-9]+([.][0-9]+)+(\^\{\})?$' \
+    's#^refs/tags/v##; s/\^\{\}$//' 'refs/tags/v*'
+check_source "musl cross-toolchain" "$TOOLCHAIN_RELEASE" https://github.com/cross-tools/musl-cross.git \
+    'refs/tags/[0-9]+(\^\{\})?$' 's#^refs/tags/##; s/\^\{\}$//' 'refs/tags/[0-9]*'
 
+if (( lookup_failed )); then
+    exit 2
+fi
 exit "$stale"

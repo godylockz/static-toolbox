@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - build/check_versions.sh
-      - build/versions.env
+      - build/**
+      - tests/**
       - toolchain/versions.env
       - .github/workflows/check-upstream-versions.yml
   schedule:
@@ -13,14 +13,37 @@ on:
   push:
     branches: [main]
     paths:
-      - build/check_versions.sh
-      - build/versions.env
+      - build/**
+      - tests/**
       - toolchain/versions.env
       - .github/workflows/check-upstream-versions.yml
 
 jobs:
-  check:
+  tests:
+    name: Test build scripts
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check shell scripts
+        run: |
+          shellcheck -x build/check_versions.sh build/lib.sh tests/test_*.sh
+
+      - name: Run regression tests
+        run: |
+          set -euo pipefail
+          for test_script in tests/test_*.sh; do
+            bash "$test_script"
+          done
+
+  check:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -32,8 +55,12 @@ jobs:
         run: |
           set +e
           bash build/check_versions.sh | tee "$RUNNER_TEMP/version-report.md"
-          status=${PIPESTATUS[0]}
+          statuses=("${PIPESTATUS[@]}")
           set -e
+          if [[ ${statuses[1]} -ne 0 ]]; then
+            exit "${statuses[1]}"
+          fi
+          status=${statuses[0]}
           if [[ $status -gt 1 ]]; then
             exit "$status"
           fi
@@ -44,7 +71,7 @@ jobs:
           fi
 
       - name: Report versions in run summary
-        if: always()
+        if: always() && steps.versions.outcome != 'skipped'
         run: cat "$RUNNER_TEMP/version-report.md" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Fail when pins are stale

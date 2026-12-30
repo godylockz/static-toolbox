@@ -41,6 +41,13 @@ and run weekly to detect build-environment regressions. The shared workflow:
 The workflow run artifacts expire after 30 days. Releases are the durable download
 location.
 
+The daily upstream version check fails when a stable release differs from its
+source pin. Lookup failures are reported separately for each source, and the
+remaining sources are still checked. Run `bash build/check_versions.sh` locally:
+exit status 0 means all pins match, 1 means version drift, and 2 means a lookup
+failed. HTTP and Git lookups have deadlines and retries. The same workflow runs
+the offline regression tests in `tests/` before checking upstream releases.
+
 ## Static Linux scope
 
 These are musl-linked Linux executables, not OCI container images. Static linkage
