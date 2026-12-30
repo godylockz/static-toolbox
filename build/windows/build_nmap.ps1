@@ -38,6 +38,8 @@ try {
         throw 'Visual Studio environment setup timed out after 120 seconds.'
     }
     if ($process.ExitCode -ne 0) { throw "Visual Studio environment setup failed ($($process.ExitCode))." }
+    $drain = [Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@($environmentOutput, $environmentErrors))
+    if (-not $drain.Wait(5000)) { throw 'Visual Studio environment output did not close after process exit.' }
     # Capture the environment privately; inherited values may contain credentials.
     foreach ($line in $environmentOutput.GetAwaiter().GetResult() -split "`r?`n") {
         $separator = $line.IndexOf('=')
