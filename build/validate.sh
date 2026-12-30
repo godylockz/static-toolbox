@@ -100,6 +100,20 @@ case "$tool" in
         grep -Fq "Nmap version ${version}" <<<"$version_output"
         run_target "${stage_directory}/bin/ncat" --version >/dev/null 2>&1
         run_target "${stage_directory}/bin/nping" --version >/dev/null
+        # Script loading exercises NSE and the static legacy provider without network traffic.
+        cat >"${fixture_directory}/provider-smoke.nse" <<'EOF'
+local openssl = require "openssl"
+assert(#openssl.md4("fixture") == 16, "legacy provider smoke failed")
+description = "Static OpenSSL provider smoke"
+author = "static-toolbox"
+license = "Same as Nmap--See https://nmap.org/book/man-legal.html"
+categories = {"safe"}
+prerule = function() return false end
+action = function() return "provider smoke" end
+EOF
+        provider_output=$(OPENSSL_MODULES="${fixture_directory}/no-modules" \
+            run_target "${stage_directory}/bin/nmap" --script-help "${fixture_directory}/provider-smoke.nse")
+        grep -Fq 'Static OpenSSL provider smoke' <<<"$provider_output"
         if [[ ${#runner[@]} -eq 0 ]]; then
             timeout --kill-after=2s 30s "${stage_directory}/bin/ncat" \
                 --listen --keep-open --verbose --exec /bin/cat 127.0.0.1 0 \
