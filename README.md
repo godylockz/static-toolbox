@@ -12,10 +12,10 @@ downloadable with a matching SHA-256 file.
 | --- | --- | --- |
 | Nmap | 7.993 | `nmap`, `ncat`, `nping`, and Nmap data files |
 | tcpdump | 4.99.7 | `tcpdump` with libpcap 1.11.1 |
-| OpenSSH | 10.6p2 | Client, server, required helpers, key, agent, SCP, and SFTP programs |
+| OpenSSH | 10.7p2 | Client, server, required helpers, key, agent, SCP, and SFTP programs |
 | socat | 1.8.1.3 | `socat` with OpenSSL support |
 | GDB | 18.1 | `gdb` and `gdbserver` |
-| strace | 7.3 | `strace` |
+| strace | 7.4 | `strace` |
 | tcpreplay | 4.6.4 | Replay, rewrite, preparation, bridge, and inspection programs |
 
 Linux releases are built for `x86`, `x86_64`, `armhf`, and `aarch64`. Each release
@@ -50,7 +50,7 @@ network operations still need the appropriate capabilities. `sshd` still needs h
 keys, configuration, users, and privilege-separation directories. Nmap uses its
 bundled data directory through `run-nmap.sh`.
 
-OpenSSH 10.6 splits authentication and session handling into separate executables.
+OpenSSH splits authentication and session handling into separate executables.
 Use the included `run-sshd.sh` to resolve those helpers from the extracted archive,
 or install them at the paths configured in `sshd_config` with `SshdAuthPath` and
 `SshdSessionPath`.
