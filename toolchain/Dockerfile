@@ -80,7 +80,15 @@ RUN set -eux; \
     test "$("$compiler" -dumpmachine)" = "$TOOLCHAIN_TRIPLE"; \
     printf 'int main(void) { return 0; }\n' | "$compiler" -static -x c - -o /tmp/toolchain-smoke; \
     program_headers=$(readelf --program-headers /tmp/toolchain-smoke); \
-    ! printf '%s\n' "$program_headers" | grep -q INTERP; \
+    if printf '%s\n' "$program_headers" | grep -q INTERP; then \
+        printf 'Compiler smoke binary has a dynamic interpreter.\n' >&2; \
+        exit 1; \
+    fi; \
+    case "$TOOLCHAIN_TRIPLE" in \
+        arm-*) qemu-arm /tmp/toolchain-smoke ;; \
+        aarch64-*) qemu-aarch64 /tmp/toolchain-smoke ;; \
+        *) /tmp/toolchain-smoke ;; \
+    esac; \
     rm /tmp/toolchain-smoke
 
 ENV TOOLCHAIN_TRIPLE=${TOOLCHAIN_TRIPLE}
