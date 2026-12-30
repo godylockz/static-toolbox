@@ -208,14 +208,18 @@ strip_binary() {
         die "cannot strip missing binary: ${1:-unset}"
     fi
     local strip_tool
-    strip_tool=$(gcc -print-prog-name=strip)
+    if ! strip_tool=$(gcc -print-prog-name=strip); then
+        die 'cannot resolve target strip tool'
+    fi
     [[ -x "$strip_tool" ]] || die "target strip tool is not executable: ${strip_tool}"
     "$strip_tool" "$1"
 }
 
 get_static_atomic_archive() {
     local atomic_archive
-    atomic_archive=$(gcc -print-file-name=libatomic.a)
+    if ! atomic_archive=$(gcc -print-file-name=libatomic.a); then
+        die 'cannot resolve static libatomic archive'
+    fi
     [[ -f "$atomic_archive" ]] || die "static libatomic archive not found: ${atomic_archive}"
     printf '%s\n' "$atomic_archive"
 }
