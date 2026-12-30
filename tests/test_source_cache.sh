@@ -28,6 +28,7 @@ case " $* " in
         mkdir -p "$prefix/lib"
         cat .test-build-payload >"$prefix/lib/$MOCK_LIBRARY_ARCHIVE"
         printf '%s\n' "$prefix" >>"$MOCK_BUILD_LOG"
+        if [[ ${MOCK_INSTALL_FAIL:-0} == 1 ]]; then exit 2; fi
         ;;
 esac
 EOF
@@ -35,6 +36,11 @@ EOF
 cat >"$test_dir/fixture/configure" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -e "$(dirname -- "$0")/legacy.o" || -e legacy.o ]]; then
+    printf 'legacy build objects were reused\n' >&2
+    exit 1
+fi
+printf '%s\n' "$PWD" >>"$MOCK_CONFIG_LOG"
 for argument in "$@"; do
     case "$argument" in
         --prefix=*) printf '%s\n' "${argument#--prefix=}" >.test-build-prefix ;;
@@ -43,8 +49,22 @@ done
 cat "$(dirname -- "$0")/payload" >.test-build-payload
 EOF
 cp "$test_dir/fixture/configure" "$test_dir/fixture/Configure"
+cat >"$test_dir/bin/gcc" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == -v ]]
+if [[ ${MOCK_COMPILER_FAIL:-0} == 1 ]]; then exit 29; fi
+case "$0" in
+    *g++) printf '%s\n' "$MOCK_GXX_ID" ;;
+    *) printf '%s\n' "$MOCK_GCC_ID" ;;
+esac
+EOF
+cp "$test_dir/bin/gcc" "$test_dir/bin/g++"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$test_dir/bin/sleep"
 chmod +x "$test_dir/bin/curl" "$test_dir/bin/make" \
+    "$test_dir/bin/gcc" "$test_dir/bin/g++" "$test_dir/bin/sleep" \
     "$test_dir/fixture/configure" "$test_dir/fixture/Configure"
+cp "$test_dir/bin/gcc" "$test_dir/compiler-baseline"
 printf 'old source\n' >"$test_dir/fixture/payload"
 touch "$test_dir/fixture/obsolete"
 tar -czf "$test_dir/old.tar.gz" -C "$test_dir" fixture
@@ -57,6 +77,12 @@ new_sha=$(sha256sum "$test_dir/new.tar.gz" | cut -d ' ' -f 1)
 export PATH="$test_dir/bin:$PATH"
 export MOCK_SOURCE_ARCHIVE="$test_dir/old.tar.gz"
 export MOCK_BUILD_LOG="$test_dir/build.log"
+export MOCK_CONFIG_LOG="$test_dir/configure.log"
+export MOCK_GCC_ID=fixture-gcc-1 MOCK_GXX_ID=fixture-gxx-1 MOCK_INSTALL_FAIL=0 MOCK_COMPILER_FAIL=0
+export TOOLCHAIN_IMAGE=fixture-image-1 TOOLCHAIN_TRIPLE=x86_64-unknown-linux-musl
+export TOOLCHAIN_ROOT="$test_dir/toolchain" GCC_OPTS='-O2 -static' GXX_OPTS='-O2 -static'
+unset CPPFLAGS LDFLAGS LIBS AR RANLIB PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
+unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH CONFIG_SITE CFLAGS CXXFLAGS
 export BUILD_DIRECTORY="$test_dir/build"
 export OUTPUT_DIRECTORY="$test_dir/output"
 export DOWNLOAD_DIRECTORY="$test_dir/downloads"
@@ -64,6 +90,10 @@ export SOURCE_DIRECTORY="$test_dir/sources"
 export DEPENDENCY_DIRECTORY="$test_dir/dependencies"
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
+mkdir "$test_dir/git-template"
+export GIT_TEMPLATE_DIR="$test_dir/git-template"
+export GIT_AUTHOR_NAME=Fixture GIT_COMMITTER_NAME=Fixture
+export GIT_AUTHOR_EMAIL=fixture@example.test GIT_COMMITTER_EMAIL=fixture@example.test
 source "$root/build/lib.sh"
 init_lib x86_64
 
@@ -150,10 +180,15 @@ for library in openssl zlib libpcap gmp mpfr; do
     printf -v "${variable}_SOURCE_URL" '%s' https://example.test/library.tar.gz
     printf -v "${variable}_SOURCE_SHA256" '%s' "$old_sha"
     MOCK_SOURCE_ARCHIVE="$test_dir/old.tar.gz"
+    prepare_archive "${library}-1.0" https://example.test/library.tar.gz "$old_sha" "${library}-1.0.tar.gz"
+    printf 'legacy compiler objects\n' >"$SOURCE_DIRECTORY/${library}-1.0/legacy.o"
     before=$(wc -l <"$MOCK_BUILD_LOG")
     "lib_build_${library}"
     first_prefix=${!prefix_variable}
     [[ $(cat "$first_prefix/lib/$MOCK_LIBRARY_ARCHIVE") == 'old source' ]]
+    [[ -e "$SOURCE_DIRECTORY/${library}-1.0/legacy.o" ]]
+    [[ $DEPENDENCY_SOURCE_DIRECTORY != "$SOURCE_DIRECTORY/${library}-1.0" ]]
+    first_build_directory=$(tail -1 "$MOCK_CONFIG_LOG")
     [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((before + 1))" ]]
 
     printf -v "${variable}_SOURCE_SHA256" '%s' "$new_sha"
@@ -162,6 +197,7 @@ for library in openssl zlib libpcap gmp mpfr; do
     second_prefix=${!prefix_variable}
     [[ $second_prefix != "$first_prefix" ]]
     [[ $(cat "$second_prefix/lib/$MOCK_LIBRARY_ARCHIVE") == 'new source' ]]
+    [[ $(tail -1 "$MOCK_CONFIG_LOG") != "$first_build_directory" ]]
     [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((before + 2))" ]]
     "lib_build_${library}"
     [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((before + 2))" ]]
@@ -171,6 +207,60 @@ for library in openssl zlib libpcap gmp mpfr; do
     [[ ${!prefix_variable} != "$second_prefix" ]]
     [[ $(cat "${!prefix_variable}/lib/$MOCK_LIBRARY_ARCHIVE") == 'new source' ]]
     [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((before + 3))" ]]
+    base_prefix=${!prefix_variable}
+    for input in TOOLCHAIN_IMAGE TOOLCHAIN_TRIPLE TOOLCHAIN_ROOT MOCK_GCC_ID MOCK_GXX_ID GCC_OPTS GXX_OPTS CPPFLAGS CPATH; do
+        original=${!input-}
+        original_build_directory=$(tail -1 "$MOCK_CONFIG_LOG")
+        printf -v "$input" '%s' "${original}-changed"
+        export "${input?}"
+        count_before=$(wc -l <"$MOCK_BUILD_LOG")
+        "lib_build_${library}"
+        [[ ${!prefix_variable} != "$base_prefix" ]]
+        [[ $(tail -1 "$MOCK_CONFIG_LOG") != "$original_build_directory" ]]
+        [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((count_before + 1))" ]]
+        "lib_build_${library}"
+        [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((count_before + 1))" ]]
+        printf -v "$input" '%s' "$original"
+        export "${input?}"
+        "lib_build_${library}"
+        [[ ${!prefix_variable} == "$base_prefix" ]]
+    done
+
+    # A compiler binary replacement with the same reported version also rebuilds.
+    printf '# replaced compiler binary\n' >>"$test_dir/bin/gcc"
+    count_before=$(wc -l <"$MOCK_BUILD_LOG")
+    "lib_build_${library}"
+    [[ ${!prefix_variable} != "$base_prefix" ]]
+    [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((count_before + 1))" ]]
+    cp "$test_dir/compiler-baseline" "$test_dir/bin/gcc"
+    "lib_build_${library}"
+    [[ ${!prefix_variable} == "$base_prefix" ]]
+
+    # A failed install can leave its archive, but it must never become a cache hit.
+    rm -- "$base_prefix/.static-toolbox-built"
+    export MOCK_INSTALL_FAIL=1
+    if ("lib_build_${library}") >"$test_dir/install-failure.log" 2>&1; then
+        printf '%s: failed installation unexpectedly passed\n' "$library" >&2
+        exit 1
+    fi
+    [[ -f "$base_prefix/lib/$MOCK_LIBRARY_ARCHIVE" ]]
+    [[ ! -e "$base_prefix/.static-toolbox-built" ]]
+    export MOCK_INSTALL_FAIL=0
+    count_before=$(wc -l <"$MOCK_BUILD_LOG")
+    "lib_build_${library}"
+    [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((count_before + 1))" ]]
+    [[ -s "$base_prefix/.static-toolbox-built" ]]
+    cache_component=${base_prefix##*/}
+    [[ ${#cache_component} -lt 255 ]]
+
+    count_before=$(wc -l <"$MOCK_BUILD_LOG")
+    export MOCK_COMPILER_FAIL=1
+    if ("lib_build_${library}") >"$test_dir/compiler-failure.log" 2>&1; then
+        printf '%s: unidentified compiler unexpectedly accepted\n' "$library" >&2
+        exit 1
+    fi
+    [[ $(wc -l <"$MOCK_BUILD_LOG") == "$count_before" ]]
+    export MOCK_COMPILER_FAIL=0
     if [[ $library == gmp ]]; then
         first_gmp_prefix=$first_prefix
     fi
@@ -184,5 +274,21 @@ previous_mpfr_prefix=$MPFR_PREFIX
 lib_build_mpfr
 [[ $MPFR_PREFIX != "$previous_mpfr_prefix" ]]
 [[ $(wc -l <"$MOCK_BUILD_LOG") == "$((before + 1))" ]]
+
+# A rebuilt GMP at another prefix must invalidate MPFR independently of its source pin.
+before=$(wc -l <"$MOCK_BUILD_LOG")
+previous_mpfr_prefix=$MPFR_PREFIX
+cp -a "$GMP_PREFIX" "${GMP_PREFIX}-alternate"
+GMP_PREFIX="${GMP_PREFIX}-alternate"
+lib_build_mpfr
+[[ $MPFR_PREFIX != "$previous_mpfr_prefix" ]]
+[[ $(wc -l <"$MOCK_BUILD_LOG") == "$((before + 1))" ]]
+
+original_key=$(dependency_build_key fixture 1.0 "$new_sha")
+mkdir "$test_dir/recipe"
+cp "$root/build/lib.sh" "$test_dir/recipe/lib.sh"
+printf '\n# Changed dependency build recipe\n' >>"$test_dir/recipe/lib.sh"
+changed_key=$(LIB_DIRECTORY="$test_dir/recipe" dependency_build_key fixture 1.0 "$new_sha")
+[[ $original_key != "$changed_key" ]]
 
 printf 'source cache tests passed\n'
