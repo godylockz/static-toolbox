@@ -18,12 +18,40 @@ $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.e
 $vsPath = & $vswhere -latest -version '[17.0,18.0)' -products '*' `
     -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if ($LASTEXITCODE -ne 0 -or -not $vsPath) { throw 'Visual Studio 2022 C++ tools are missing.' }
-Import-Module "$vsPath/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
-Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments '-arch=x86 -host_arch=x64'
+Write-Output 'Initializing the Visual Studio 2022 x86 environment.'
+$start = [Diagnostics.ProcessStartInfo]::new()
+$start.FileName = $env:ComSpec
+foreach ($argument in '/d', '/c', 'call', "$PSScriptRoot/vs_environment.cmd", $vsPath) {
+    $start.ArgumentList.Add($argument)
+}
+$start.WorkingDirectory = $WorkDirectory
+$start.UseShellExecute = $false
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+$start.Environment['VSCMD_SKIP_SENDTELEMETRY'] = '1'
+$process = [Diagnostics.Process]::Start($start)
+$environmentOutput = $process.StandardOutput.ReadToEndAsync()
+$environmentErrors = $process.StandardError.ReadToEndAsync()
+try {
+    if (-not $process.WaitForExit(120000)) {
+        $process.Kill($true)
+        throw 'Visual Studio environment setup timed out after 120 seconds.'
+    }
+    if ($process.ExitCode -ne 0) { throw "Visual Studio environment setup failed ($($process.ExitCode))." }
+    # Capture the environment privately; inherited values may contain credentials.
+    foreach ($line in $environmentOutput.GetAwaiter().GetResult() -split "`r?`n") {
+        $separator = $line.IndexOf('=')
+        if ($separator -gt 0) {
+            [Environment]::SetEnvironmentVariable($line.Substring(0, $separator), $line.Substring($separator + 1))
+        }
+    }
+    $null = $environmentErrors.GetAwaiter().GetResult()
+} finally { $process.Dispose() }
 
 $nmapArchive = Join-Path $WorkDirectory 'nmap.tar.bz2'
 $opensslArchive = Join-Path $WorkDirectory 'openssl.tar.gz'
 $npcapArchive = Join-Path $WorkDirectory 'npcap-sdk.zip'
+Write-Output 'Downloading and verifying the pinned source archives.'
 Get-VerifiedArchive -Uri $pins.NMAP_SOURCE_URL -Sha256 $pins.NMAP_SOURCE_SHA256 -Destination $nmapArchive
 Get-VerifiedArchive -Uri $pins.OPENSSL_SOURCE_URL -Sha256 $pins.OPENSSL_SOURCE_SHA256 -Destination $opensslArchive
 Get-VerifiedArchive -Uri $pins.NPCAP_SDK_SOURCE_URL -Sha256 $pins.NPCAP_SDK_SOURCE_SHA256 -Destination $npcapArchive
@@ -36,6 +64,7 @@ New-Item -ItemType Directory -Path $aux | Out-Null
 Expand-Archive -LiteralPath $npcapArchive -DestinationPath "$aux/Npcap"
 
 $openssl = Join-Path $WorkDirectory "openssl-$($pins.OPENSSL_VERSION)"
+Write-Output 'Building OpenSSL for Windows x86.'
 Push-Location $openssl
 try {
     Invoke-CheckedNative perl @('Configure', 'VC-WIN32', 'no-asm', 'no-module', 'no-tests',
@@ -45,6 +74,7 @@ try {
 } finally { Pop-Location }
 
 # The distribution targets VS2019; select the installed VS2022 toolset consistently.
+Write-Output 'Configuring the Nmap dependency projects for Visual Studio 2022.'
 foreach ($project in Get-ChildItem -LiteralPath $nmap -Filter '*.vcxproj' -Recurse) {
     $content = [IO.File]::ReadAllText($project.FullName)
     $content = $content.Replace('<PlatformToolset>v142</PlatformToolset>', '<PlatformToolset>v143</PlatformToolset>')
@@ -55,12 +85,14 @@ Invoke-CheckedNative cmake @('-S', "$nmap/libpcre", '-B', "$nmap/mswin32/build-p
 Invoke-CheckedNative cmake @('-S', "$nmap/libdnet-stripped", '-B', "$nmap/mswin32/build-libdnet",
     '-A', 'Win32', '-G', 'Visual Studio 17 2022', "-DPacket_ROOT=$aux/Npcap")
 Push-Location "$nmap/mswin32"
+Write-Output 'Building Nmap, Ncat, and Nping.'
 try {
     Invoke-CheckedNative msbuild @('nmap.sln', '/nologo', '/m:2', '/t:Build',
         '/p:Configuration=Release', '/p:Platform=Win32', '/p:PlatformToolset=v143')
 } finally { Pop-Location }
 
 $name = "nmap-$($pins.NMAP_VERSION)-windows-x86"
+Write-Output 'Staging Windows programs, runtime DLLs, data, and licenses.'
 $stage = Join-Path $WorkDirectory $name
 New-Item -ItemType Directory -Path $stage, "$stage/LICENSES" | Out-Null
 foreach ($program in @{
@@ -141,6 +173,7 @@ function Test-NmapPackage {
     Invoke-CheckedNative "$Directory/nmap.exe" @('--datadir', $Directory, '--script-help', 'http-title')
 }
 Test-NmapPackage $stage
+Write-Output 'Packaging the validated Windows programs.'
 $archive = Join-Path $PackageDirectory "$name.zip"
 Compress-Archive -LiteralPath $stage -DestinationPath $archive
 $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -151,6 +184,7 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant
     throw 'Packaged archive checksum mismatch.'
 }
 Test-NmapPackage "$extracted/$name"
+Write-Output 'Windows build, runtime smoke tests, and extracted-package validation passed.'
 if ($env:GITHUB_OUTPUT) {
     "ARTIFACT_NAME=$name" >> $env:GITHUB_OUTPUT
     "ARTIFACT_PATH=$PackageDirectory" >> $env:GITHUB_OUTPUT
