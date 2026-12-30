@@ -71,7 +71,7 @@ download_file() {
     local expected_sha256=$2
     local destination=$3
     local temporary_file="${destination}.partial.$$"
-    local attempt
+    local attempt failure
 
     mkdir -p "$(dirname -- "$destination")"
     if [[ -f "$destination" ]]; then
@@ -82,22 +82,24 @@ download_file() {
     fi
 
     for attempt in 1 2 3; do
-        if ! curl --proto '=https' --tlsv1.2 --fail --location --show-error --silent \
-            --retry 3 --output "$temporary_file" "$url"; then
-            rm -f -- "$temporary_file"
-            die "download failed for ${url}"
-        fi
-        if printf '%s  %s\n' "$expected_sha256" "$temporary_file" | sha256sum --check --status; then
-            mv -- "$temporary_file" "$destination"
-            return
+        if curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --fail --location --show-error --silent --connect-timeout 15 --max-time 300 \
+            --output "$temporary_file" "$url"; then
+            if printf '%s  %s\n' "$expected_sha256" "$temporary_file" | sha256sum --check --status; then
+                mv -- "$temporary_file" "$destination"
+                return
+            fi
+            failure='checksum verification failed'
+        else
+            failure='download failed'
         fi
         rm -f -- "$temporary_file"
         if (( attempt < 3 )); then
-            printf 'checksum mismatch for %s; retrying (%s/3)\n' "$url" "$attempt" >&2
+            printf '%s for %s; retrying (%s/3)\n' "$failure" "$url" "$attempt" >&2
             sleep "$attempt"
         fi
     done
-    die "checksum verification failed for ${destination}"
+    die "${failure} for ${url}"
 }
 
 prepare_archive() {
@@ -156,9 +158,20 @@ prepare_git_source() {
     else
         git -C "$destination" remote add origin "$repository_url"
     fi
-    if ! git -C "$destination" fetch --quiet --depth=1 origin "$expected_commit"; then
-        die "source fetch failed for ${name}"
-    fi
+    local attempt fetched=0
+    for attempt in 1 2 3; do
+        if GIT_TERMINAL_PROMPT=0 timeout --kill-after=5s 300s \
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 -C "$destination" \
+            fetch --quiet --depth=1 origin "$expected_commit"; then
+            fetched=1
+            break
+        fi
+        if (( attempt < 3 )); then
+            printf 'source fetch failed for %s; retrying (%s/3)\n' "$name" "$attempt" >&2
+            sleep "$attempt"
+        fi
+    done
+    (( fetched )) || die "source fetch failed for ${name}"
     if ! git -C "$destination" checkout --quiet --detach FETCH_HEAD; then
         die "source checkout failed for ${name}"
     fi
@@ -215,16 +228,47 @@ install_host_toolchain() {
     export HOST_CC HOST_CXX
 }
 
+dependency_build_key() {
+    local compiler_info compiler_files recipe
+    compiler_info=$(gcc -v 2>&1 && g++ -v 2>&1) || die 'cannot identify target compilers'
+    compiler_files=$(sha256sum -- "$(command -v gcc)" "$(command -v g++)") || \
+        die 'cannot fingerprint target compilers'
+    recipe=$(sha256sum -- "${LIB_DIRECTORY}/lib.sh") || die 'cannot fingerprint library recipes'
+    recipe=${recipe%% *}
+    {
+        printf '%s\0' "$CURRENT_ARCH" "${TOOLCHAIN_IMAGE:-}" "${TOOLCHAIN_TRIPLE:-}" \
+            "${TOOLCHAIN_ROOT:-}" "$GCC_OPTS" "$GXX_OPTS" "$compiler_info" \
+            "$compiler_files" "$recipe" "${CPPFLAGS:-}" "${LDFLAGS:-}" \
+            "${LIBS:-}" "${AR:-}" "${RANLIB:-}" "${PKG_CONFIG_PATH:-}" \
+            "${PKG_CONFIG_LIBDIR:-}" "${PKG_CONFIG_SYSROOT_DIR:-}" \
+            "${CPATH:-}" "${C_INCLUDE_PATH:-}" "${CPLUS_INCLUDE_PATH:-}" \
+            "${LIBRARY_PATH:-}" "${CONFIG_SITE:-}" "${CFLAGS:-}" "${CXXFLAGS:-}" "$@"
+    } | sha256sum | cut -d ' ' -f 1
+}
+
+prepare_dependency_source() {
+    local name=$1 url=$2 expected_sha256=$3 suffix=$4 key=$5
+    # Keep the canonical tree for license callers, and build from a fresh keyed tree.
+    prepare_archive "$name" "$url" "$expected_sha256" "$suffix"
+    local source_root="${BUILD_DIRECTORY}/dependency-sources/${key}"
+    mkdir -p "$source_root"
+    SOURCE_DIRECTORY="$source_root" prepare_archive "$name" "$url" "$expected_sha256" "$suffix"
+    DEPENDENCY_SOURCE_DIRECTORY="${source_root}/${name}"
+}
+
 lib_build_openssl() {
-    OPENSSL_PREFIX="${DEPENDENCY_DIRECTORY}/openssl-${OPENSSL_VERSION}-${OPENSSL_SOURCE_SHA256}-${CURRENT_ARCH}"
-    if [[ -f "${OPENSSL_PREFIX}/lib/libssl.a" ]]; then
+    local key
+    key=$(dependency_build_key openssl "${OPENSSL_VERSION}" "${OPENSSL_SOURCE_SHA256}") || die 'cannot resolve OpenSSL build inputs'
+    OPENSSL_PREFIX="${DEPENDENCY_DIRECTORY}/openssl-${OPENSSL_VERSION}-${CURRENT_ARCH}-${key}"
+    if [[ -f "${OPENSSL_PREFIX}/lib/libssl.a" && -f "${OPENSSL_PREFIX}/.static-toolbox-built" ]] && \
+        [[ $(cat "${OPENSSL_PREFIX}/.static-toolbox-built") == "$key" ]]; then
         export OPENSSL_PREFIX
         return
     fi
 
-    prepare_archive "openssl-${OPENSSL_VERSION}" "$OPENSSL_SOURCE_URL" \
-        "$OPENSSL_SOURCE_SHA256" "openssl-${OPENSSL_VERSION}.tar.gz"
-    local source_dir="${SOURCE_DIRECTORY}/openssl-${OPENSSL_VERSION}"
+    prepare_dependency_source "openssl-${OPENSSL_VERSION}" "$OPENSSL_SOURCE_URL" \
+        "$OPENSSL_SOURCE_SHA256" "openssl-${OPENSSL_VERSION}.tar.gz" "$key"
+    local source_dir=$DEPENDENCY_SOURCE_DIRECTORY
     local openssl_target
     case "$CURRENT_ARCH" in
         x86) openssl_target=linux-generic32 ;;
@@ -235,41 +279,49 @@ lib_build_openssl() {
 
     pushd "$source_dir" >/dev/null || return
     CC=gcc CFLAGS="$GCC_OPTS" ./Configure "$openssl_target" no-shared no-tests \
-        --prefix="$OPENSSL_PREFIX" --openssldir=/etc/ssl --libdir=lib
-    make -j"$JOBS" build_libs
-    make install_dev
+        --prefix="$OPENSSL_PREFIX" --openssldir=/etc/ssl --libdir=lib || die 'OpenSSL configure failed'
+    make -j"$JOBS" build_libs || die 'OpenSSL build failed'
+    make install_dev || die 'OpenSSL installation failed'
     popd >/dev/null || return
+    printf '%s\n' "$key" >"${OPENSSL_PREFIX}/.static-toolbox-built"
     export OPENSSL_PREFIX
 }
 
 lib_build_zlib() {
-    ZLIB_PREFIX="${DEPENDENCY_DIRECTORY}/zlib-${ZLIB_VERSION}-${ZLIB_SOURCE_SHA256}-${CURRENT_ARCH}"
-    if [[ -f "${ZLIB_PREFIX}/lib/libz.a" ]]; then
+    local key
+    key=$(dependency_build_key zlib "${ZLIB_VERSION}" "${ZLIB_SOURCE_SHA256}") || die 'cannot resolve zlib build inputs'
+    ZLIB_PREFIX="${DEPENDENCY_DIRECTORY}/zlib-${ZLIB_VERSION}-${CURRENT_ARCH}-${key}"
+    if [[ -f "${ZLIB_PREFIX}/lib/libz.a" && -f "${ZLIB_PREFIX}/.static-toolbox-built" ]] && \
+        [[ $(cat "${ZLIB_PREFIX}/.static-toolbox-built") == "$key" ]]; then
         export ZLIB_PREFIX
         return
     fi
 
-    prepare_archive "zlib-${ZLIB_VERSION}" "$ZLIB_SOURCE_URL" \
-        "$ZLIB_SOURCE_SHA256" "zlib-${ZLIB_VERSION}.tar.gz"
-    local source_dir="${SOURCE_DIRECTORY}/zlib-${ZLIB_VERSION}"
+    prepare_dependency_source "zlib-${ZLIB_VERSION}" "$ZLIB_SOURCE_URL" \
+        "$ZLIB_SOURCE_SHA256" "zlib-${ZLIB_VERSION}.tar.gz" "$key"
+    local source_dir=$DEPENDENCY_SOURCE_DIRECTORY
     pushd "$source_dir" >/dev/null || return
-    CC=gcc CFLAGS="$GCC_OPTS" ./configure --static --prefix="$ZLIB_PREFIX"
-    make -j"$JOBS"
-    make install
+    CC=gcc CFLAGS="$GCC_OPTS" ./configure --static --prefix="$ZLIB_PREFIX" || die 'zlib configure failed'
+    make -j"$JOBS" || die 'zlib build failed'
+    make install || die 'zlib installation failed'
     popd >/dev/null || return
+    printf '%s\n' "$key" >"${ZLIB_PREFIX}/.static-toolbox-built"
     export ZLIB_PREFIX
 }
 
 lib_build_libpcap() {
-    LIBPCAP_PREFIX="${DEPENDENCY_DIRECTORY}/libpcap-${LIBPCAP_VERSION}-${LIBPCAP_SOURCE_SHA256}-${CURRENT_ARCH}"
-    if [[ -f "${LIBPCAP_PREFIX}/lib/libpcap.a" ]]; then
+    local key
+    key=$(dependency_build_key libpcap "${LIBPCAP_VERSION}" "${LIBPCAP_SOURCE_SHA256}") || die 'cannot resolve libpcap build inputs'
+    LIBPCAP_PREFIX="${DEPENDENCY_DIRECTORY}/libpcap-${LIBPCAP_VERSION}-${CURRENT_ARCH}-${key}"
+    if [[ -f "${LIBPCAP_PREFIX}/lib/libpcap.a" && -f "${LIBPCAP_PREFIX}/.static-toolbox-built" ]] && \
+        [[ $(cat "${LIBPCAP_PREFIX}/.static-toolbox-built") == "$key" ]]; then
         export LIBPCAP_PREFIX
         return
     fi
 
-    prepare_archive "libpcap-${LIBPCAP_VERSION}" "$LIBPCAP_SOURCE_URL" \
-        "$LIBPCAP_SOURCE_SHA256" "libpcap-${LIBPCAP_VERSION}.tar.xz"
-    local source_dir="${SOURCE_DIRECTORY}/libpcap-${LIBPCAP_VERSION}"
+    prepare_dependency_source "libpcap-${LIBPCAP_VERSION}" "$LIBPCAP_SOURCE_URL" \
+        "$LIBPCAP_SOURCE_SHA256" "libpcap-${LIBPCAP_VERSION}.tar.xz" "$key"
+    local source_dir=$DEPENDENCY_SOURCE_DIRECTORY
     pushd "$source_dir" >/dev/null || return
     CC=gcc CFLAGS="$GCC_OPTS" LDFLAGS=-static ./configure \
         --build="$(get_build_triple)" \
@@ -281,24 +333,28 @@ lib_build_libpcap() {
         --disable-netmap \
         --disable-rdma \
         --disable-usb \
-        --without-libnl
-    make -j"$JOBS"
-    make install
+        --without-libnl || die 'libpcap configure failed'
+    make -j"$JOBS" || die 'libpcap build failed'
+    make install || die 'libpcap installation failed'
     popd >/dev/null || return
+    printf '%s\n' "$key" >"${LIBPCAP_PREFIX}/.static-toolbox-built"
     export LIBPCAP_PREFIX
 }
 
 lib_build_gmp() {
-    GMP_PREFIX="${DEPENDENCY_DIRECTORY}/gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-${CURRENT_ARCH}"
-    if [[ -f "${GMP_PREFIX}/lib/libgmp.a" ]]; then
+    local key
+    key=$(dependency_build_key gmp "${GMP_VERSION}" "${GMP_SOURCE_SHA256}") || die 'cannot resolve GMP build inputs'
+    GMP_PREFIX="${DEPENDENCY_DIRECTORY}/gmp-${GMP_VERSION}-${CURRENT_ARCH}-${key}"
+    if [[ -f "${GMP_PREFIX}/lib/libgmp.a" && -f "${GMP_PREFIX}/.static-toolbox-built" ]] && \
+        [[ $(cat "${GMP_PREFIX}/.static-toolbox-built") == "$key" ]]; then
         export GMP_PREFIX
         return
     fi
 
-    prepare_archive "gmp-${GMP_VERSION}" "$GMP_SOURCE_URL" \
-        "$GMP_SOURCE_SHA256" "gmp-${GMP_VERSION}.tar.xz"
-    local source_dir="${SOURCE_DIRECTORY}/gmp-${GMP_VERSION}"
-    local build_dir="${BUILD_DIRECTORY}/gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-build-${CURRENT_ARCH}"
+    prepare_dependency_source "gmp-${GMP_VERSION}" "$GMP_SOURCE_URL" \
+        "$GMP_SOURCE_SHA256" "gmp-${GMP_VERSION}.tar.xz" "$key"
+    local source_dir=$DEPENDENCY_SOURCE_DIRECTORY
+    local build_dir="${BUILD_DIRECTORY}/gmp-build-${key}"
     mkdir -p "$build_dir"
     pushd "$build_dir" >/dev/null || return
     CC=gcc CFLAGS="$GCC_OPTS" LDFLAGS=-static "$source_dir/configure" \
@@ -306,25 +362,30 @@ lib_build_gmp() {
         --host="$(get_host_triple)" \
         --prefix="$GMP_PREFIX" \
         --disable-shared \
-        --enable-static
-    make -j"$JOBS"
-    make install
+        --enable-static || die 'GMP configure failed'
+    make -j"$JOBS" || die 'GMP build failed'
+    make install || die 'GMP installation failed'
     popd >/dev/null || return
+    printf '%s\n' "$key" >"${GMP_PREFIX}/.static-toolbox-built"
     export GMP_PREFIX
 }
 
 lib_build_mpfr() {
-    MPFR_PREFIX="${DEPENDENCY_DIRECTORY}/mpfr-${MPFR_VERSION}-${MPFR_SOURCE_SHA256}-gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-${CURRENT_ARCH}"
-    if [[ -f "${MPFR_PREFIX}/lib/libmpfr.a" ]]; then
+    [[ -n ${GMP_PREFIX:-} ]] || die "GMP must be built before MPFR"
+    local key
+    key=$(dependency_build_key mpfr "${MPFR_VERSION}" "${MPFR_SOURCE_SHA256}" \
+        "$GMP_VERSION" "$GMP_SOURCE_SHA256" "$GMP_PREFIX") || die 'cannot resolve MPFR build inputs'
+    MPFR_PREFIX="${DEPENDENCY_DIRECTORY}/mpfr-${MPFR_VERSION}-${CURRENT_ARCH}-${key}"
+    if [[ -f "${MPFR_PREFIX}/lib/libmpfr.a" && -f "${MPFR_PREFIX}/.static-toolbox-built" ]] && \
+        [[ $(cat "${MPFR_PREFIX}/.static-toolbox-built") == "$key" ]]; then
         export MPFR_PREFIX
         return
     fi
 
-    [[ -n ${GMP_PREFIX:-} ]] || die "GMP must be built before MPFR"
-    prepare_archive "mpfr-${MPFR_VERSION}" "$MPFR_SOURCE_URL" \
-        "$MPFR_SOURCE_SHA256" "mpfr-${MPFR_VERSION}.tar.xz"
-    local source_dir="${SOURCE_DIRECTORY}/mpfr-${MPFR_VERSION}"
-    local build_dir="${BUILD_DIRECTORY}/mpfr-${MPFR_VERSION}-${MPFR_SOURCE_SHA256}-gmp-${GMP_VERSION}-${GMP_SOURCE_SHA256}-build-${CURRENT_ARCH}"
+    prepare_dependency_source "mpfr-${MPFR_VERSION}" "$MPFR_SOURCE_URL" \
+        "$MPFR_SOURCE_SHA256" "mpfr-${MPFR_VERSION}.tar.xz" "$key"
+    local source_dir=$DEPENDENCY_SOURCE_DIRECTORY
+    local build_dir="${BUILD_DIRECTORY}/mpfr-build-${key}"
     mkdir -p "$build_dir"
     pushd "$build_dir" >/dev/null || return
     CC=gcc CFLAGS="$GCC_OPTS" LDFLAGS=-static "$source_dir/configure" \
@@ -333,9 +394,10 @@ lib_build_mpfr() {
         --prefix="$MPFR_PREFIX" \
         --with-gmp="$GMP_PREFIX" \
         --disable-shared \
-        --enable-static
-    make -j"$JOBS"
-    make install
+        --enable-static || die 'MPFR configure failed'
+    make -j"$JOBS" || die 'MPFR build failed'
+    make install || die 'MPFR installation failed'
     popd >/dev/null || return
+    printf '%s\n' "$key" >"${MPFR_PREFIX}/.static-toolbox-built"
     export MPFR_PREFIX
 }
