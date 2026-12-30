@@ -177,10 +177,18 @@ function Test-NmapPackage {
         }
     }
     $previousPath = $env:PATH
+    $previousConfig = $env:OPENSSL_CONF
+    $previousModules = $env:OPENSSL_MODULES
     try {
         $env:PATH = "$Directory;$previousPath"
+        $env:OPENSSL_CONF = 'NUL'
+        $env:OPENSSL_MODULES = Join-Path $WorkDirectory 'provider-modules-unavailable'
         Invoke-CheckedProcess $providerProgram | Write-Output
-    } finally { $env:PATH = $previousPath }
+    } finally {
+        $env:PATH = $previousPath
+        $env:OPENSSL_CONF = $previousConfig
+        $env:OPENSSL_MODULES = $previousModules
+    }
     foreach ($program in 'nmap', 'ncat', 'nping') {
         Invoke-CheckedProcess dumpbin.exe @('/nologo', '/dependents', "$Directory/$program.exe") | Write-Output
         $output = Invoke-CheckedProcess "$Directory/$program.exe" @('--version')
