@@ -90,6 +90,23 @@ exit $ExitCode
         Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-Wait') -TimeoutSeconds 1 | Out-Null
     } catch { $rejected = $_.Exception.Message -match 'timed out after 1 seconds' }
     if (-not $rejected -or $elapsed.Elapsed.TotalSeconds -gt 10) { throw 'Process timeout was not enforced.' }
+    foreach ($program in 'nmap', 'ncat', 'nping') {
+        $labels = @{ nmap = 'Nmap version'; ncat = 'Ncat: Version'; nping = 'Nping version' }
+        Assert-NmapProgramVersion -Program $program -Expected '7.993' -Output "$($labels[$program]) 7.993 ( https://example.test )"
+        foreach ($wrong in '7.9930', '17.993', '7.993-beta') {
+            $rejected = $false
+            try {
+                Assert-NmapProgramVersion -Program $program -Expected '7.993' -Output "$($labels[$program]) $wrong ( https://example.test )"
+            } catch { $rejected = $true }
+            if (-not $rejected) { throw "Incorrect version $wrong was accepted for $program." }
+        }
+        $otherLabel = if ($program -eq 'nmap') { 'Ncat: Version' } else { 'Nmap version' }
+        foreach ($wrong in "$otherLabel 7.993", 'Different program version 7.993', 'Compiled with: dependency-7.993') {
+            $rejected = $false
+            try { Assert-NmapProgramVersion -Program $program -Expected '7.993' -Output $wrong } catch { $rejected = $true }
+            if (-not $rejected) { throw "An incorrect version banner was accepted for $program." }
+        }
+    }
     $global:LASTEXITCODE = 0
     Write-Output 'Windows source validation tests passed'
 } finally {

@@ -70,6 +70,20 @@ function Invoke-CheckedProcess {
     }
 }
 
+function Assert-NmapProgramVersion {
+    param(
+        [Parameter(Mandatory)][ValidateSet('nmap', 'ncat', 'nping')][string]$Program,
+        [Parameter(Mandatory)][string]$Expected,
+        [Parameter(Mandatory)][string]$Output
+    )
+
+    $labels = @{ nmap = 'Nmap version'; ncat = 'Ncat: Version'; nping = 'Nping version' }
+    $banner = [regex]::Match($Output, '(?im)^\s*' + [regex]::Escape($labels[$Program]) + '\s+(\S+)(?:\s|$)')
+    if (-not $banner.Success -or $banner.Groups[1].Value -cne $Expected) {
+        throw "Version smoke test failed for $Program (expected $Expected)."
+    }
+}
+
 function Get-VerifiedArchive {
     param(
         [Parameter(Mandatory)][uri]$Uri,

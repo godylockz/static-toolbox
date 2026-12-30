@@ -184,9 +184,7 @@ function Test-NmapPackage {
     foreach ($program in 'nmap', 'ncat', 'nping') {
         Invoke-CheckedProcess dumpbin.exe @('/nologo', '/dependents', "$Directory/$program.exe") | Write-Output
         $output = Invoke-CheckedProcess "$Directory/$program.exe" @('--version')
-        if ($output -notmatch [regex]::Escape($pins.NMAP_VERSION)) {
-            throw "Version smoke test failed for $program."
-        }
+        Assert-NmapProgramVersion -Program $program -Expected $pins.NMAP_VERSION -Output $output
         Write-Output $output
     }
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
