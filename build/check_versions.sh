@@ -99,8 +99,10 @@ check_source OpenSSH "$OPENSSH_VERSION" https://cdn.openbsd.org/pub/OpenBSD/Open
 check_source OpenSSL "$OPENSSL_VERSION" https://github.com/openssl/openssl.git \
     'refs/tags/openssl-[0-9]+([.][0-9]+)+(\^\{\})?$' \
     's#^refs/tags/openssl-##; s/\^\{\}$//' 'refs/tags/openssl-*'
-check_source zlib "$ZLIB_VERSION" https://zlib.net/ \
-    'zlib-[0-9]+([.][0-9]+)+[.]tar[.]gz' 's/^zlib-//; s/[.]tar[.]gz$//'
+# zlib's four-component tags are development snapshots.
+check_source zlib "$ZLIB_VERSION" https://github.com/madler/zlib.git \
+    'refs/tags/v[0-9]+[.][0-9]+([.][0-9]+)?(\^\{\})?$' \
+    's#^refs/tags/v##; s/\^\{\}$//' 'refs/tags/v*'
 check_source socat "$SOCAT_VERSION" "$SOCAT_GIT_URL" \
     'refs/tags/tag-[0-9]+([.][0-9]+)+(\^\{\})?$' \
     's#^refs/tags/tag-##; s/\^\{\}$//' 'refs/tags/tag-*'

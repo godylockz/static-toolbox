@@ -53,7 +53,6 @@ case "$url" in
             printf 'openssh-9.9p10.tar.gz\n'
         fi
         printf 'openssh-9.9p2.tar.gz openssh-9.9p1.tar.gz\n' ;;
-    https://zlib.net/) printf 'zlib-1.9.tar.gz\n' ;;
     https://ftp.gnu.org/gnu/gdb/) printf 'gdb-15.9.tar.xz\n' ;;
     https://ftp.gnu.org/gnu/gmp/) printf 'gmp-6.9.tar.xz\n' ;;
     https://www.mpfr.org/mpfr-current/) printf 'mpfr-4.9.tar.xz\n' ;;
@@ -85,6 +84,8 @@ case "$url" in
         printf 'abc\trefs/tags/openssl-999.0-rc1\n' ;;
     https://repo.or.cz/socat.git)
         printf 'abc\trefs/tags/tag-1.8.0.0\nabc\trefs/tags/tag-999.0-beta1\n' ;;
+    https://github.com/madler/zlib.git)
+        printf 'abc\trefs/tags/v1.9\nabc\trefs/tags/v999.0.0.1\n' ;;
     https://github.com/appneta/tcpreplay.git)
         printf 'abc\trefs/tags/v4.9\nabc\trefs/tags/v999.0-rc1\n' ;;
     https://github.com/cross-tools/musl-cross.git)
