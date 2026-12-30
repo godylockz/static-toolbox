@@ -66,9 +66,10 @@ try {
 
     $fixture = Join-Path $testDirectory 'process.ps1'
     @'
-param([string]$Text, [int]$ExitCode = 0, [switch]$Wait, [switch]$ReadInput)
+param([string]$Text, [int]$ExitCode = 0, [switch]$Wait, [switch]$ReadInput, [switch]$ReadEnvironment)
 if ($Wait) { Start-Sleep -Seconds 30 }
 if ($ReadInput) { $Text = [Console]::In.ReadToEnd() }
+if ($ReadEnvironment) { $Text = "$env:OPENSSL_CONF|$env:OPENSSL_MODULES" }
 [Console]::Out.Write($Text)
 [Console]::Error.Write('stderr')
 exit $ExitCode
@@ -79,6 +80,17 @@ exit $ExitCode
     if ($output -ne "${argument}stderr") { throw 'Process output or argument preservation failed.' }
     $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ReadInput') -InputText $argument
     if ($output -ne "${argument}stderr") { throw 'Process input forwarding failed.' }
+    $previousConfig = $env:OPENSSL_CONF
+    $previousModules = $env:OPENSSL_MODULES
+    try {
+        $env:OPENSSL_CONF = Join-Path $testDirectory 'controlled config'
+        $env:OPENSSL_MODULES = Join-Path $testDirectory 'missing modules'
+        $output = Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ReadEnvironment')
+        if ($output -ne "$env:OPENSSL_CONF|${env:OPENSSL_MODULES}stderr") { throw 'Process environment forwarding failed.' }
+    } finally {
+        $env:OPENSSL_CONF = $previousConfig
+        $env:OPENSSL_MODULES = $previousModules
+    }
     $rejected = $false
     try {
         Invoke-CheckedProcess $pwsh @('-NoLogo', '-NoProfile', '-File', $fixture, '-ExitCode', '7') | Out-Null
