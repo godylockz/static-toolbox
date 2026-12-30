@@ -41,6 +41,7 @@ function Get-VerifiedArchive {
         return
     }
     if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Force }
+    Write-Host "Downloading $(Split-Path -Leaf $Destination)."
     $partial = "${Destination}.${PID}.partial"
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         try {
@@ -51,6 +52,7 @@ function Get-VerifiedArchive {
                 (Test-Path -LiteralPath $partial -PathType Leaf) -and
                 (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -eq $Sha256) {
                 Move-Item -LiteralPath $partial -Destination $Destination -Force
+                Write-Host "Verified $(Split-Path -Leaf $Destination)."
                 return
             }
             Write-Warning "Source download or checksum validation failed for $Uri (attempt $attempt/3)."

@@ -57,7 +57,9 @@ Write-Output 'Downloading and verifying the pinned source archives.'
 Get-VerifiedArchive -Uri $pins.NMAP_SOURCE_URL -Sha256 $pins.NMAP_SOURCE_SHA256 -Destination $nmapArchive
 Get-VerifiedArchive -Uri $pins.OPENSSL_SOURCE_URL -Sha256 $pins.OPENSSL_SOURCE_SHA256 -Destination $opensslArchive
 Get-VerifiedArchive -Uri $pins.NPCAP_SDK_SOURCE_URL -Sha256 $pins.NPCAP_SDK_SOURCE_SHA256 -Destination $npcapArchive
+Write-Output 'Extracting the pinned Nmap archive.'
 Invoke-CheckedNative tar.exe @('-xjf', $nmapArchive, '-C', $WorkDirectory)
+Write-Output 'Extracting the pinned OpenSSL archive.'
 Invoke-CheckedNative tar.exe @('-xzf', $opensslArchive, '-C', $WorkDirectory)
 $nmap = Join-Path $WorkDirectory 'nmap'
 Rename-Item -LiteralPath "$WorkDirectory/nmap-$($pins.NMAP_VERSION)" -NewName 'nmap'
@@ -150,12 +152,24 @@ The Npcap driver and installer are not bundled.
 
 function Test-NmapPackage {
     param([string]$Directory)
+    $expectedPrograms = 'ncat.exe', 'nmap.exe', 'nping.exe'
+    $programs = @(Get-ChildItem -LiteralPath $Directory -Filter '*.exe' -Recurse | ForEach-Object Name | Sort-Object)
+    if (Compare-Object $expectedPrograms $programs) { throw 'Unexpected executables in the Windows package.' }
+    $services = @(Get-Service -Name npcap, npf -ErrorAction SilentlyContinue)
+    Write-Output "Npcap/WinPcap services on the runner: $($services.Name -join ', ')"
+    foreach ($location in 'System32', 'SysWOW64') {
+        foreach ($subdirectory in '', 'Npcap') {
+            $captureDll = Join-Path $env:SystemRoot "$location/$subdirectory/wpcap.dll"
+            Write-Output "Capture DLL present at ${captureDll}: $(Test-Path -LiteralPath $captureDll)"
+        }
+    }
     $previousPath = $env:PATH
     try {
         $env:PATH = "$Directory;$previousPath"
         Invoke-CheckedNative $providerProgram
     } finally { $env:PATH = $previousPath }
     foreach ($program in 'nmap', 'ncat', 'nping') {
+        Invoke-CheckedNative dumpbin.exe @('/nologo', '/dependents', "$Directory/$program.exe")
         $output = & "$Directory/$program.exe" --version 2>&1
         if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch [regex]::Escape($pins.NMAP_VERSION)) {
             throw "Version smoke test failed for $program."
