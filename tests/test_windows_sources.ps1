@@ -1,0 +1,69 @@
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+Set-StrictMode -Version Latest
+. "$PSScriptRoot/../build/windows/common.ps1"
+$testDirectory = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $testDirectory | Out-Null
+try {
+    $pinsPath = Join-Path $testDirectory 'pins.env'
+    'VERSION=1.2.3', 'SOURCE_URL=https://example.test/source.zip' | Set-Content $pinsPath
+    $pins = Read-SourcePins -Paths $pinsPath
+    if ($pins.VERSION -ne '1.2.3') { throw 'Source pin parsing failed.' }
+    'VERSION=1', 'VERSION=2' | Set-Content $pinsPath
+    $rejected = $false
+    try { Read-SourcePins -Paths $pinsPath | Out-Null } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Duplicate pins were accepted.' }
+    'VERSION=1; Write-Output injected' | Set-Content $pinsPath
+    $rejected = $false
+    try { Read-SourcePins -Paths $pinsPath | Out-Null } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Shell-like pin data was accepted.' }
+
+    $script:attempts = 0
+    $script:goodAfter = 2
+    $script:transportFailure = $false
+    function curl.exe {
+        $script:attempts++
+        $index = [Array]::IndexOf($args, '--output')
+        $path = $args[$index + 1]
+        if ($script:transportFailure) {
+            [IO.File]::WriteAllText($path, 'partial')
+            $global:LASTEXITCODE = 56
+        } elseif ($script:attempts -lt $script:goodAfter) {
+            [IO.File]::WriteAllText($path, 'corrupt')
+            $global:LASTEXITCODE = 0
+        } else {
+            [IO.File]::WriteAllText($path, 'verified source')
+            $global:LASTEXITCODE = 0
+        }
+    }
+    function Start-Sleep { param([int]$Seconds) }
+    $expectedPath = Join-Path $testDirectory 'expected'
+    [IO.File]::WriteAllText($expectedPath, 'verified source')
+    $sha = (Get-FileHash $expectedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $destination = Join-Path $testDirectory 'source.zip'
+    Get-VerifiedArchive -Uri https://example.test/source.zip -Sha256 $sha -Destination $destination
+    if ($script:attempts -ne 2 -or [IO.File]::ReadAllText($destination) -ne 'verified source') {
+        throw 'Checksum retry failed.'
+    }
+    Get-VerifiedArchive -Uri https://example.test/source.zip -Sha256 $sha -Destination $destination
+    if ($script:attempts -ne 2) { throw 'Verified source cache was not reused.' }
+    Remove-Item -LiteralPath $destination
+    $script:attempts = 0
+    $script:transportFailure = $true
+    $rejected = $false
+    try { Get-VerifiedArchive -Uri https://example.test/source.zip -Sha256 $sha -Destination $destination } catch { $rejected = $true }
+    if (-not $rejected -or $script:attempts -ne 3 -or (Test-Path $destination)) {
+        throw 'Transport retry or failure handling failed.'
+    }
+    if (Get-ChildItem -LiteralPath $testDirectory -Filter '*.partial') { throw 'Partial download was retained.' }
+    $rejected = $false
+    try { Get-VerifiedArchive -Uri http://example.test/source.zip -Sha256 $sha -Destination $destination } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Insecure source URL was accepted.' }
+    function failing-native { $global:LASTEXITCODE = 7 }
+    $rejected = $false
+    try { Invoke-CheckedNative failing-native } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Native command failure was ignored.' }
+    Write-Output 'Windows source validation tests passed'
+} finally {
+    Remove-Item -LiteralPath $testDirectory -Recurse -Force
+}
