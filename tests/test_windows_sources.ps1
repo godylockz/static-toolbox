@@ -63,6 +63,7 @@ try {
     $rejected = $false
     try { Invoke-CheckedNative failing-native } catch { $rejected = $true }
     if (-not $rejected) { throw 'Native command failure was ignored.' }
+    $global:LASTEXITCODE = 0
     Write-Output 'Windows source validation tests passed'
 } finally {
     Remove-Item -LiteralPath $testDirectory -Recurse -Force
