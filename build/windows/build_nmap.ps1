@@ -74,11 +74,13 @@ foreach ($dll in Get-ChildItem -LiteralPath "$aux/OpenSSL/bin" -Filter '*.dll') 
 Copy-Item -LiteralPath "$nmap/libssh2/win32/Release_dll/libssh2.dll" -Destination $stage
 Copy-Item -LiteralPath "$nmap/libz/contrib/vstudio/vc16/x86/ZlibDllReleaseWithoutAsm/zlibwapi.dll" -Destination $stage
 foreach ($data in 'nmap-mac-prefixes', 'nmap-os-db', 'nmap-protocols', 'nmap-rpc',
-    'nmap-service-probes', 'nmap-services', 'scripts', 'nselib') {
+    'nmap-service-probes', 'nmap-services', 'nse_main.lua', 'scripts', 'nselib') {
     Copy-Item -LiteralPath "$nmap/$data" -Destination $stage -Recurse
 }
+Copy-Item -LiteralPath "$nmap/docs/nmap.xsl", "$nmap/docs/nmap.dtd" -Destination $stage
 foreach ($license in @{
-    'LICENSE' = 'Nmap-LICENSE'; 'libpcre/LICENCE.md' = 'PCRE2-LICENCE.md';
+    'LICENSE' = 'Nmap-LICENSE'; 'ncat/LICENSE' = 'Ncat-LICENSE'; 'nping/LICENSE' = 'Nping-LICENSE';
+    'libpcre/LICENCE.md' = 'PCRE2-LICENCE.md';
     'libssh2/COPYING' = 'libssh2-COPYING'; 'libz/LICENSE' = 'zlib-LICENSE';
     'liblinear/COPYRIGHT' = 'liblinear-COPYRIGHT'; 'libdnet-stripped/LICENSE' = 'libdnet-LICENSE';
     'liblua/lua.h' = 'Lua-header-and-license.h'
