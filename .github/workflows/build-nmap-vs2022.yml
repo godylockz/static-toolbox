@@ -1,54 +1,49 @@
 name: Build Nmap for Windows (VS2022)
 
 on:
-  workflow_dispatch
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - build/windows/**
+      - build/versions.env
+      - tests/test_windows_sources.ps1
+      - .github/workflows/build-nmap-vs2022.yml
+  push:
+    branches: [main]
+    paths:
+      - build/windows/**
+      - build/versions.env
+      - tests/test_windows_sources.ps1
+      - .github/workflows/build-nmap-vs2022.yml
+  schedule:
+    - cron: "37 5 * * 1"
 
 jobs:
   build:
-    runs-on: windows-latest
-
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-    - name: Install SVN using Chocolatey
-      run: |
-        choco install svn --yes
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Checkout nmap-mswin32-aux via SVN
-      run: |
-        svn checkout https://svn.nmap.org/nmap-mswin32-aux
+      - name: Test source validation
+        shell: pwsh
+        run: ./tests/test_windows_sources.ps1
 
-    - name: Set up Git repository
-      run: |
-        git clone https://github.com/winezer0/nmap.git nmap
+      - name: Build, validate, and package
+        id: package
+        shell: pwsh
+        run: |
+          ./build/windows/build_nmap.ps1 `
+            -WorkDirectory "$env:RUNNER_TEMP/windows-nmap" `
+            -PackageDirectory "$env:RUNNER_TEMP/windows-packages"
 
-    - name: Check if nmap was cloned correctly
-      run: |
-        cd nmap
-        dir
-      working-directory: ${{ github.workspace }}
-
-    - name: Navigate to mswin32 directory and list files
-      run: |
-        cd nmap\mswin32
-        dir
-      working-directory: ${{ github.workspace }}
-
-    - name: Setup MSBuild (VS2022)
-      uses: microsoft/setup-msbuild@v1.0.2
-
-    - name: Execute Build.bat using MSBuild via VS2022
-      run: |
-        Build2022.bat build Release
-      working-directory: ${{ github.workspace }}\nmap\mswin32
-      shell: cmd
-
-    - name: Copy Files
-      run: |
-        CopyFile.bat
-      working-directory: ${{ github.workspace }}\nmap\mswin32
-      shell: cmd
-
-    - name: Archive the Release output
-      uses: actions/upload-artifact@v4
-      with:
-        name: nmap-release-output
-        path: ${{ github.workspace }}\nmap\mswin32\Release
+      - name: Upload artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.package.outputs.ARTIFACT_NAME }}
+          path: ${{ steps.package.outputs.ARTIFACT_PATH }}
+          if-no-files-found: error
+          retention-days: 30

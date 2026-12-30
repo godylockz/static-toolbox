@@ -112,10 +112,11 @@ archives and a checksum-pinned Npcap SDK. Install the Microsoft Visual C++ x86
 Redistributable if needed, and install Npcap separately for raw-packet and capture
 operations. The Npcap driver and installer are not bundled.
 
-The Windows workflow checks executable versions, a localhost TCP connect scan,
-and NSE data loading before and after ZIP extraction. Its ZIP and SHA-256 file are
-available as workflow artifacts. Windows builds are not covered by the Linux
-static-link guarantees above.
+The Windows workflow checks executable versions, localhost Nmap and Nping TCP
+connections, Ncat echo traffic, NSE data loading, and OpenSSL providers before and
+after ZIP extraction. Runtime probes have process deadlines. The package includes
+Ncat's certificate bundle; its ZIP and SHA-256 file are available as workflow
+artifacts. Windows builds are not covered by the Linux static-link guarantees above.
 
 ## Local build
 
