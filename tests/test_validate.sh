@@ -81,6 +81,13 @@ printf '%s %s\n' "$program" "$*" >>"$MOCK_COMMAND_LOG"
 case "$program" in
     nmap)
         if [[ $1 == --version ]]; then printf 'Nmap version 1.0\n'; exit; fi
+        if [[ $1 == --script-help ]]; then
+            [[ ! -e $OPENSSL_MODULES && -s $2 ]]
+            grep -Fq 'openssl.md4("fixture")' "$2"
+            if [[ $MOCK_MODE == broken-provider ]]; then exit 1; fi
+            printf 'Static OpenSSL provider smoke\n'
+            exit
+        fi
         [[ " $* " == *' -sT '* && " $* " == *' --unprivileged '* ]]
         if [[ $MOCK_MODE == broken-scan ]]; then printf 'Ports: 42000/closed/tcp/\n'; else printf 'Ports: 42000/open/tcp/\n'; fi
         ;;
@@ -210,7 +217,7 @@ for mode in program-failure dynamic-failure interpreter dependency wrong-archite
     run_validate socat 1
     [[ ! -s $MOCK_COMMAND_LOG ]]
 done
-for pair in 'nmap missing-data' 'nmap broken-listener' 'nmap broken-scan' 'nmap broken-echo' 'tcpdump broken-capture' 'socat broken-copy' 'gdb broken-expression' 'strace broken-trace' 'tcpreplay broken-rewrite' 'tcpreplay broken-pcap'; do
+for pair in 'nmap missing-data' 'nmap broken-provider' 'nmap broken-listener' 'nmap broken-scan' 'nmap broken-echo' 'tcpdump broken-capture' 'socat broken-copy' 'gdb broken-expression' 'strace broken-trace' 'tcpreplay broken-rewrite' 'tcpreplay broken-pcap'; do
     read -r tool MOCK_MODE <<<"$pair"
     export MOCK_MODE
     run_validate "$tool" 1
